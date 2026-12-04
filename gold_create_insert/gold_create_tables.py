@@ -220,8 +220,46 @@ with engine.begin() as conn:
             
             )
             END
+            """))
 
-          """
-               
-          )
-     )
+with engine.begin() as conn:
+     conn.execute(
+          text("""
+                IF OBJECT_ID ('gold.customer_event_failure_log', 'U') IS NULL
+                BEGIN
+                CREATE TABLE gold.customer_event_failure_log(
+                failed_id BIGINT IDENTITY(1,1) PRIMARY KEY,
+                customer_id int not null,
+                event_id bigint not null UNIQUE,
+                event_sequence bigint not null check(event_sequence > 0),
+                error_category VARCHAR(50) not null,
+                error_message nvarchar(max) not null,
+                retry_count int not null default 0 check(retry_count >= 0),
+                first_failed_at datetime2(7) not null,
+                last_failed_at datetime2(7) not null,
+                resolution_status varchar(30) not null default 'OPEN' check (resolution_status in ('OPEN', 'RETRYING','RESOLVED', 'ABANDONED' ))
+                )
+                END
+          """))
+
+with engine.begin() as conn:
+
+    conn.execute(
+        text("""
+                IF OBJECT_ID ('gold.customer_event_retry_history', 'U') IS NULL
+                BEGIN
+                CREATE TABLE gold.customer_event_retry_history(
+                retry_history_id bigint identity(1,1) primary key,
+                event_id bigint not null, 
+                attempt_number int not null check(attempt_number > 0) ,
+                error_category varchar(50) null,
+                error_message nvarchar(max) null,
+                attempted_at datetime2(7) NOT NULL,
+                retry_outcome varchar(30) not null, CHECK(retry_outcome in('FAILED', 'SUCCEEDED', 'IN_PROGRESS')),
+                unique (event_id, attempt_number),
+                CONSTRAINT FK_event_id
+                    FOREIGN KEY (event_id)
+                    REFERENCES gold.customer_event_failure_log(event_id)
+                )
+                END
+          """))

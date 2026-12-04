@@ -1,7 +1,6 @@
 import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from transform.pending_customer_event_retrieval_component import retrieve_and_validate_customer_events
 from transform.customer_transformer_helper import (get_customer_age_details,
                                                    calculate_account_tenure,
                                                    get_full_name,
