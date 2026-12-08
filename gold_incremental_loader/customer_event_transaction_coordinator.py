@@ -1,5 +1,8 @@
+from datetime import datetime
 from sqlalchemy import text
 from gold_incremental_loader.customer_checkpoint_advancement import CheckpointConflictError
+from gold_incremental_loader.customer_scd2_processor import apply_customer_scd2_change
+from gold_incremental_loader.customer_checkpoint_advancement import advance_customer_checkpoint
 def process_customer_event_transaction(
     analytics_engine,
     transformed_event,
@@ -52,6 +55,44 @@ def process_customer_event_transaction(
     if event_sequence != expected_sequence + 1:
         raise ValueError 
 
+    if "event_type" not in event_metadata:
+        raise ValueError("event_metadata must contain event_type.")
+
+
+    event_type = event_metadata["event_type"]
+
+    if not isinstance(event_type, str):
+        raise TypeError("event_type must be a string.")
+
+    if event_type not in ("customer_insert", "customer_update"):
+        raise ValueError(
+            "event_type must be either 'customer_insert' or 'customer_update'."
+        )
+
+
+    if "effective_at" not in event_metadata:
+        raise ValueError("event_metadata must contain effective_at.")
+
+    effective_at = event_metadata["effective_at"]
+
+    if not isinstance(effective_at, datetime):
+        raise TypeError("effective_at must be a datetime object.")
+
+    if "customer_id" not in transformed_customer:
+        raise ValueError
+    customer_id_transformed_customer = transformed_customer["customer_id"]
+    if isinstance(customer_id_transformed_customer, bool):
+        raise TypeError
+    if not isinstance(customer_id_transformed_customer, int):
+        raise TypeError
+    if customer_id_transformed_customer <= 0:
+        raise ValueError
+
+    if customer_id_transformed_customer != customer_id:
+        raise ValueError
+    
+
+    
     with analytics_engine.begin() as conn:      
         
         last_event_sequence = conn.execute(text("""
@@ -60,7 +101,9 @@ def process_customer_event_transaction(
             where customer_id = :customer_id
         """), {"customer_id": customer_id}).scalar_one_or_none()
         if last_event_sequence is None:
-            raise ValueError("last event sequence can not be None")
+            raise ValueError(
+                f"Checkpoint record not found for customer_id {customer_id}."
+            )
         else:
             if last_event_sequence != expected_sequence:
                 raise CheckpointConflictError(
@@ -68,4 +111,15 @@ def process_customer_event_transaction(
                     f"expected sequence {expected_sequence}, "
                     f"but found {last_event_sequence}."
                 )
+
+        scd2_result = apply_customer_scd2_change(
+            conn=conn,
+            transformed_customer=transformed_customer,
+            effective_at=effective_at,
+            event_type=event_type)
+        advance_customer_checkpoint(conn=conn,
+                                    customer_id=customer_id,
+                                    expected_sequence=expected_sequence,
+                                    new_sequence=event_sequence)
+    return scd2_result
             
