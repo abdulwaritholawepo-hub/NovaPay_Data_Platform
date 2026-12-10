@@ -60,7 +60,8 @@ def retrieve_and_validate_customer_events(analytics_engine,
         "event_type",
         "event_sequence",
         "effective_at",
-        "recorded_at"
+        "recorded_at",
+        "customer_id"
     ]
 
     customer_snapshot_keys = [
@@ -114,7 +115,8 @@ def retrieve_and_validate_customer_events(analytics_engine,
                     "event_type": one_batch.get("event_type"),
                     "event_sequence": one_batch.get("event_sequence"),
                     "effective_at": one_batch.get("effective_at"),
-                    "recorded_at":one_batch.get("recorded_at")
+                    "recorded_at":one_batch.get("recorded_at"),
+                    "customer_id": one_batch.get("customer_id")
                 }
                 event_metadata_list.append(event_metadata)
                 event_record = {
@@ -239,6 +241,12 @@ def retrieve_and_validate_customer_events(analytics_engine,
                     break
             elif key == "recorded_at":
                 if not isinstance(value, datetime):
+                    is_invalid = True
+                    break
+            elif key == "customer_id":
+                if not isinstance(value, int) or isinstance(value, bool):
+                    is_invalid = True
+                if value <= 0:
                     is_invalid = True
                     break
 
