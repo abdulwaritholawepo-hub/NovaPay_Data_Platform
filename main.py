@@ -2,13 +2,11 @@ import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from processin.customer_batch_loader import batch_loader_customer
-from processing.merchants_batch_loader import batch_loader_merchants
-from processing.transaction_batch_loader import batch_loader_transactions
+from gold_batch_loader.gold_merchant_batch import gold_merchant_batch_loader
+from gold_batch_loader.gold_transaction_batch import transaction_batch_loader
 def execution():
-    batch_loader_customer()
-    batch_loader_merchants()
-    batch_loader_transactions()
+    gold_merchant_batch_loader()
+    transaction_batch_loader()
 
 if __name__ == "__main__":
     execution()
