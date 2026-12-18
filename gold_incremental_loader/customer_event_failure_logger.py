@@ -199,7 +199,10 @@ def record_customer_event_retry(analytics_engine, event_id):
     return attempt_number
 
 
-def complete_customer_event_retry(analytics_engine, event_id, attempt_number, retry_outcome, error_category=None, error_message=None):
+def complete_customer_event_retry(analytics_engine, event_id, attempt_number,
+                                   retry_outcome, error_category=None, 
+                                   error_message=None,
+                                   final_attempt = False):
     if not analytics_engine:
         raise ValueError("analytics_engine must be provided.")
     
@@ -224,6 +227,10 @@ def complete_customer_event_retry(analytics_engine, event_id, attempt_number, re
         raise ValueError(
             "retry outcome cannot be empty or contain only whitespace.")
     retry_outcome = retry_outcome.upper()
+
+    if not isinstance(final_attempt, bool):
+        raise TypeError("final attempt must be a bool")
+
     if retry_outcome != "FAILED" and retry_outcome != "SUCCEEDED":
         raise ValueError("incorrect input")
 
@@ -310,8 +317,11 @@ def complete_customer_event_retry(analytics_engine, event_id, attempt_number, re
             else last_failed_at end,
             
             resolution_status = case
-            when :retry_outcome = 'FAILED' then 'OPEN'
-            else 'RESOLVED' end
+            when :retry_outcome = 'SUCCEEDED' then 'RESOLVED'
+            when :final_attempt = 1 then 'FAILED'
+            else 'OPEN'
+            
+            end
 
             where event_id = :event_id
 
@@ -319,7 +329,8 @@ def complete_customer_event_retry(analytics_engine, event_id, attempt_number, re
             {"event_id": event_id,
             "retry_outcome": retry_outcome,
             "error_category": error_category,
-            "error_message": error_message}).rowcount
+            "error_message": error_message,
+            "final_attempt": final_attempt}).rowcount
 
         if update_failure_log != 1:
             raise RuntimeError("updated row not equal to 1")
