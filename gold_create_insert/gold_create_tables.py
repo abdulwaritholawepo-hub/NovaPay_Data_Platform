@@ -237,7 +237,7 @@ with engine.begin() as conn:
                 retry_count int not null default 0 check(retry_count >= 0),
                 first_failed_at datetime2(7) not null,
                 last_failed_at datetime2(7) not null,
-                resolution_status varchar(30) not null default 'OPEN' check (resolution_status in ('OPEN', 'RETRYING','RESOLVED', 'ABANDONED' ))
+                resolution_status varchar(30) not null default 'OPEN' check (resolution_status in ('OPEN', 'RETRYING','RESOLVED','FAILED', 'ABANDONED' ))
                 )
                 END
           """))

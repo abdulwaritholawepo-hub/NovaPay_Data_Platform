@@ -7,13 +7,15 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
+
 from analytics_database.analytics_DB_connection import (
     analytics_database_engine_connection
 )
 
 from gold_incremental_loader.customer_event_failure_logger import (
     record_customer_event_failure,
-    record_customer_event_retry
+    record_customer_event_retry,
+    complete_customer_event_retry
 )
 
 
@@ -22,14 +24,15 @@ engine = analytics_database_engine_connection()
 if not engine:
     raise RuntimeError("Analytics database engine could not be created.")
 
-# Generate a dedicated range of test event IDs.
+
 TEST_EVENT_BASE = time.time_ns()
-TEST_EVENT_COUNT = 10
+TEST_EVENT_COUNT = 30
 
 TEST_CUSTOMER_ID = 2147483647
 TEST_EVENT_SEQUENCE = 1
 
 SUCCESS_MESSAGE = "Customer event failure successfully recorded."
+
 DUPLICATE_MESSAGE = (
     "Failure record already exists for this event_id. "
     "No new record was inserted."
@@ -48,8 +51,10 @@ def assert_true(condition, message):
 def expect_exception(expected_exception, function, *args, **kwargs):
     try:
         function(*args, **kwargs)
+
     except expected_exception:
         return
+
     except Exception as error:
         raise AssertionError(
             f"Expected {expected_exception.__name__}, "
@@ -106,56 +111,71 @@ def create_failure_record(event_id):
     )
 
 
-def simulate_failed_retry_completion(event_id, attempt_number):
-    """
-    Test-only simulation of a failed retry completion.
+def start_retry(event_id):
+    return record_customer_event_retry(
+        analytics_engine=engine,
+        event_id=event_id
+    )
 
-    This will be replaced by the actual
-    complete_customer_event_retry() function later.
-    """
 
-    with engine.begin() as conn:
+def complete_failed_retry(event_id, attempt_number, final_attempt=False):
+    return complete_customer_event_retry(
+        analytics_engine=engine,
+        event_id=event_id,
+        attempt_number=attempt_number,
+        retry_outcome="FAILED",
+        error_category="TEST_RETRY_ERROR",
+        error_message="Simulated processing failure.",
+        final_attempt=final_attempt
+    )
 
-        history_update = conn.execute(text("""
-            UPDATE gold.customer_event_retry_history
-            SET retry_outcome = 'FAILED',
-                error_category = 'TEST_RETRY_ERROR',
-                error_message = 'Simulated retry failure.'
-            WHERE event_id = :event_id
-              AND attempt_number = :attempt_number
-              AND retry_outcome = 'IN_PROGRESS'
-        """), {
-            "event_id": event_id,
-            "attempt_number": attempt_number
-        })
 
-        assert_true(
-            history_update.rowcount == 1,
-            "Expected exactly one IN_PROGRESS retry history record."
-        )
+def assert_parent_state(event_id, retry_count, status):
+    record = fetch_failure_record(event_id)
 
-        failure_update = conn.execute(text("""
-            UPDATE gold.customer_event_failure_log
-            SET resolution_status = 'OPEN',
-                error_category = 'TEST_RETRY_ERROR',
-                error_message = 'Simulated retry failure.',
-                last_failed_at = SYSUTCDATETIME()
-            WHERE event_id = :event_id
-        """), {"event_id": event_id})
+    assert_true(record is not None, "Failure record is missing.")
 
-        assert_true(
-            failure_update.rowcount == 1,
-            "Expected exactly one failure record to be updated."
-        )
+    assert_true(
+        record["retry_count"] == retry_count,
+        f"Expected retry_count {retry_count}, received {record['retry_count']}."
+    )
+
+    assert_true(
+        record["resolution_status"] == status,
+        f"Expected status {status}, received {record['resolution_status']}."
+    )
+
+    return record
+
+
+def assert_history_state(event_id, attempt_number, outcome):
+    history = fetch_retry_history(event_id)
+
+    matching_attempts = [
+        item for item in history
+        if item["attempt_number"] == attempt_number
+    ]
+
+    assert_true(
+        len(matching_attempts) == 1,
+        f"Expected exactly one history record for attempt {attempt_number}."
+    )
+
+    assert_true(
+        matching_attempts[0]["retry_outcome"] == outcome,
+        f"Expected retry outcome {outcome}."
+    )
+
+    return matching_attempts[0]
 
 
 try:
 
-    print("\n========== FAILURE RECORDING TESTS ==========\n")
-
-    # -------------------------------------------------
+    # =================================================
     # TEST 1: Initial failure recording
-    # -------------------------------------------------
+    # =================================================
+
+    print("\n========== FAILURE RECORDING TESTS ==========\n")
 
     event_id = get_test_event_id(1)
 
@@ -168,19 +188,16 @@ try:
         "Initial database processing failure."
     )
 
-    assert_true(result == SUCCESS_MESSAGE, "Initial failure recording failed.")
+    assert_true(result == SUCCESS_MESSAGE, "Failure recording failed.")
 
-    record = fetch_failure_record(event_id)
-
-    assert_true(record is not None, "Failure record was not created.")
-    assert_true(record["retry_count"] == 0, "Initial retry_count must be 0.")
-    assert_true(record["resolution_status"] == "OPEN", "Initial status must be OPEN.")
+    assert_parent_state(event_id, 0, "OPEN")
 
     print("PASS: Initial failure recording")
 
-    # -------------------------------------------------
+
+    # =================================================
     # TEST 2: Duplicate failure recording
-    # -------------------------------------------------
+    # =================================================
 
     duplicate_result = record_customer_event_failure(
         engine,
@@ -196,15 +213,17 @@ try:
         "Duplicate failure detection failed."
     )
 
-    history = fetch_retry_history(event_id)
+    assert_true(
+        len(fetch_retry_history(event_id)) == 0,
+        "Duplicate failure recording unexpectedly created retry history."
+    )
 
-    assert_true(len(history) == 0, "Duplicate recording created unexpected retry history.")
+    print("PASS: Duplicate failure recording")
 
-    print("PASS: Duplicate failure detection")
 
-    # -------------------------------------------------
+    # =================================================
     # TEST 3: Failure logger input validation
-    # -------------------------------------------------
+    # =================================================
 
     invalid_failure_inputs = [
         (True, 100, 1, "ERROR", "Message", TypeError),
@@ -234,124 +253,257 @@ try:
 
     print("PASS: Failure logger input validation")
 
+
+    # =================================================
+    # TEST 4: First retry initiation
+    # =================================================
+
     print("\n========== RETRY INITIATION TESTS ==========\n")
 
-    # -------------------------------------------------
-    # TEST 4: First retry
-    # -------------------------------------------------
+    first_attempt = start_retry(event_id)
 
-    first_attempt = record_customer_event_retry(engine, event_id)
+    assert_true(first_attempt == 1, "First attempt number should be 1.")
 
-    assert_true(first_attempt == 1, "First retry must return attempt number 1.")
-
-    record = fetch_failure_record(event_id)
-    history = fetch_retry_history(event_id)
-
-    assert_true(record["retry_count"] == 1, "Retry count should be 1.")
-    assert_true(record["resolution_status"] == "RETRYING", "Status should be RETRYING.")
-    assert_true(len(history) == 1, "Expected one retry history record.")
-    assert_true(history[0]["attempt_number"] == 1, "Incorrect first attempt number.")
-    assert_true(history[0]["retry_outcome"] == "IN_PROGRESS", "First attempt should be IN_PROGRESS.")
+    assert_parent_state(event_id, 1, "RETRYING")
+    assert_history_state(event_id, 1, "IN_PROGRESS")
 
     print("PASS: First retry initiation")
 
-    # -------------------------------------------------
-    # TEST 5: Retry cannot start while RETRYING
-    # -------------------------------------------------
+
+    # =================================================
+    # TEST 5: Retry rejected while already RETRYING
+    # =================================================
 
     expect_exception(
         ValueError,
-        record_customer_event_retry,
-        engine,
+        start_retry,
         event_id
     )
 
-    print("PASS: Retry rejected while status is RETRYING")
+    assert_parent_state(event_id, 1, "RETRYING")
 
-    # -------------------------------------------------
-    # TEST 6: Second retry
-    # -------------------------------------------------
-
-    simulate_failed_retry_completion(event_id, 1)
-
-    second_attempt = record_customer_event_retry(engine, event_id)
-
-    assert_true(second_attempt == 2, "Second retry must return attempt number 2.")
-
-    record = fetch_failure_record(event_id)
-    history = fetch_retry_history(event_id)
-
-    assert_true(record["retry_count"] == 2, "Retry count should be 2.")
-    assert_true(record["resolution_status"] == "RETRYING", "Status should be RETRYING.")
-    assert_true(len(history) == 2, "Expected two retry history records.")
-    assert_true(history[1]["attempt_number"] == 2, "Incorrect second attempt number.")
-    assert_true(history[1]["retry_outcome"] == "IN_PROGRESS", "Second attempt should be IN_PROGRESS.")
-
-    print("PASS: Second retry initiation")
-
-    # -------------------------------------------------
-    # TEST 7: Third retry
-    # -------------------------------------------------
-
-    simulate_failed_retry_completion(event_id, 2)
-
-    third_attempt = record_customer_event_retry(engine, event_id)
-
-    assert_true(third_attempt == 3, "Third retry must return attempt number 3.")
-
-    record = fetch_failure_record(event_id)
-    history = fetch_retry_history(event_id)
-
-    assert_true(record["retry_count"] == 3, "Retry count should be 3.")
-    assert_true(record["resolution_status"] == "RETRYING", "Status should be RETRYING.")
-    assert_true(len(history) == 3, "Expected three retry history records.")
-    assert_true(history[2]["attempt_number"] == 3, "Incorrect third attempt number.")
-    assert_true(history[2]["retry_outcome"] == "IN_PROGRESS", "Third attempt should be IN_PROGRESS.")
-
-    print("PASS: Third retry initiation")
-
-    # -------------------------------------------------
-    # TEST 8: Fourth retry rejected
-    # -------------------------------------------------
-
-    simulate_failed_retry_completion(event_id, 3)
-
-    expect_exception(
-        ValueError,
-        record_customer_event_retry,
-        engine,
-        event_id
+    assert_true(
+        len(fetch_retry_history(event_id)) == 1,
+        "Unexpected retry history record was created."
     )
 
-    record = fetch_failure_record(event_id)
-    history = fetch_retry_history(event_id)
+    print("PASS: Retry rejected while RETRYING")
 
-    assert_true(record["retry_count"] == 3, "Retry count must remain 3.")
-    assert_true(record["resolution_status"] == "OPEN", "Status should remain OPEN.")
-    assert_true(len(history) == 3, "Fourth retry must not create history.")
 
-    print("PASS: Fourth retry rejected")
+    # =================================================
+    # TEST 6: Successful retry completion
+    # =================================================
 
-    # -------------------------------------------------
-    # TEST 9: Missing failure record
-    # -------------------------------------------------
+    print("\n========== RETRY COMPLETION TESTS ==========\n")
 
-    missing_event_id = get_test_event_id(9)
+    success_event_id = get_test_event_id(2)
+
+    create_failure_record(success_event_id)
+
+    success_attempt = start_retry(success_event_id)
+
+    complete_customer_event_retry(
+        analytics_engine=engine,
+        event_id=success_event_id,
+        attempt_number=success_attempt,
+        retry_outcome="SUCCEEDED",
+        error_category=None,
+        error_message=None
+    )
+
+    assert_parent_state(success_event_id, 1, "RESOLVED")
+
+    successful_history = assert_history_state(
+        success_event_id,
+        1,
+        "SUCCEEDED"
+    )
+
+    assert_true(
+        successful_history["error_category"] is None,
+        "Successful retry should not retain an error category."
+    )
+
+    assert_true(
+        successful_history["error_message"] is None,
+        "Successful retry should not retain an error message."
+    )
+
+    print("PASS: Successful retry completion")
+
+
+    # =================================================
+    # TEST 7: Failed retry completion, non-final
+    # =================================================
+
+    nonfinal_event_id = get_test_event_id(3)
+
+    create_failure_record(nonfinal_event_id)
+
+    nonfinal_attempt = start_retry(nonfinal_event_id)
+
+    complete_failed_retry(
+        nonfinal_event_id,
+        nonfinal_attempt,
+        final_attempt=False
+    )
+
+    assert_parent_state(nonfinal_event_id, 1, "OPEN")
+
+    failed_history = assert_history_state(
+        nonfinal_event_id,
+        1,
+        "FAILED"
+    )
+
+    assert_true(
+        failed_history["error_category"] == "TEST_RETRY_ERROR",
+        "Failed retry history has an incorrect error category."
+    )
+
+    assert_true(
+        failed_history["error_message"] == "Simulated processing failure.",
+        "Failed retry history has an incorrect error message."
+    )
+
+    print("PASS: Non-final failed retry completion")
+
+
+    # =================================================
+    # TEST 8: Retry can restart after non-final failure
+    # =================================================
+
+    second_attempt = start_retry(nonfinal_event_id)
+
+    assert_true(
+        second_attempt == 2,
+        "Second retry should return attempt number 2."
+    )
+
+    assert_parent_state(nonfinal_event_id, 2, "RETRYING")
+
+    assert_history_state(
+        nonfinal_event_id,
+        1,
+        "FAILED"
+    )
+
+    assert_history_state(
+        nonfinal_event_id,
+        2,
+        "IN_PROGRESS"
+    )
+
+    print("PASS: Retry restarts after non-final failure")
+
+
+    # =================================================
+    # TEST 9: Final failed retry completion
+    # =================================================
+
+    final_event_id = get_test_event_id(4)
+
+    create_failure_record(final_event_id)
+
+    final_attempt = start_retry(final_event_id)
+
+    complete_failed_retry(
+        final_event_id,
+        final_attempt,
+        final_attempt=True
+    )
+
+    assert_parent_state(final_event_id, 1, "FAILED")
+
+    final_history = assert_history_state(
+        final_event_id,
+        1,
+        "FAILED"
+    )
+
+    assert_true(
+        final_history["error_category"] == "TEST_RETRY_ERROR",
+        "Final failed retry has an incorrect error category."
+    )
+
+    print("PASS: Final failed retry completion")
+
+
+    # =================================================
+    # TEST 10: Three retry registrations and maximum
+    # =================================================
+
+    maximum_event_id = get_test_event_id(5)
+
+    create_failure_record(maximum_event_id)
+
+    for expected_attempt in range(1, 4):
+
+        attempt_number = start_retry(maximum_event_id)
+
+        assert_true(
+            attempt_number == expected_attempt,
+            "Incorrect retry attempt number."
+        )
+
+        complete_failed_retry(
+            maximum_event_id,
+            attempt_number,
+            final_attempt=False
+        )
+
+        assert_parent_state(
+            maximum_event_id,
+            expected_attempt,
+            "OPEN"
+        )
+
+        assert_history_state(
+            maximum_event_id,
+            expected_attempt,
+            "FAILED"
+        )
 
     expect_exception(
         ValueError,
-        record_customer_event_retry,
-        engine,
+        start_retry,
+        maximum_event_id
+    )
+
+    assert_parent_state(maximum_event_id, 3, "OPEN")
+
+    assert_true(
+        len(fetch_retry_history(maximum_event_id)) == 3,
+        "Maximum retry limit was exceeded."
+    )
+
+    print("PASS: Maximum three retry registrations enforced")
+
+
+    # =================================================
+    # TEST 11: Missing failure record
+    # =================================================
+
+    missing_event_id = get_test_event_id(6)
+
+    expect_exception(
+        ValueError,
+        start_retry,
         missing_event_id
     )
 
     print("PASS: Missing failure record rejected")
 
-    # -------------------------------------------------
-    # TEST 10: Retry rejected for RESOLVED and ABANDONED
-    # -------------------------------------------------
 
-    for offset, status in [(2, "RESOLVED"), (3, "ABANDONED")]:
+    # =================================================
+    # TEST 12: Ineligible parent statuses
+    # =================================================
+
+    for offset, status in [
+        (7, "RESOLVED"),
+        (8, "ABANDONED"),
+        (9, "FAILED")
+    ]:
 
         status_event_id = get_test_event_id(offset)
 
@@ -369,34 +521,23 @@ try:
 
         expect_exception(
             ValueError,
-            record_customer_event_retry,
-            engine,
+            start_retry,
             status_event_id
         )
 
-        record = fetch_failure_record(status_event_id)
-        history = fetch_retry_history(status_event_id)
+        record = assert_parent_state(status_event_id, 0, status)
 
         assert_true(
-            record["resolution_status"] == status,
-            f"Status unexpectedly changed from {status}."
+            len(fetch_retry_history(status_event_id)) == 0,
+            "Retry history should not be created for an ineligible status."
         )
 
-        assert_true(
-            record["retry_count"] == 0,
-            "Retry count changed for an ineligible status."
-        )
+    print("PASS: Ineligible parent statuses reject retries")
 
-        assert_true(
-            len(history) == 0,
-            "Retry history was unexpectedly created."
-        )
 
-    print("PASS: RESOLVED and ABANDONED statuses reject retries")
-
-    # -------------------------------------------------
-    # TEST 11: Retry initiation input validation
-    # -------------------------------------------------
+    # =================================================
+    # TEST 13: Retry initiation input validation
+    # =================================================
 
     invalid_retry_inputs = [
         (True, TypeError),
@@ -409,23 +550,188 @@ try:
 
         expect_exception(
             exception,
-            record_customer_event_retry,
-            engine,
+            start_retry,
             invalid_event_id
         )
 
     print("PASS: Retry initiation input validation")
 
-    # -------------------------------------------------
-    # TEST 12: Retry history INSERT failure rolls back
-    # -------------------------------------------------
 
-    rollback_event_id = get_test_event_id(4)
+    # =================================================
+    # TEST 14: Retry completion input validation
+    # =================================================
+
+    validation_event_id = get_test_event_id(10)
+
+    create_failure_record(validation_event_id)
+
+    validation_attempt = start_retry(validation_event_id)
+
+    invalid_completion_inputs = [
+        (
+            {"event_id": True},
+            TypeError
+        ),
+        (
+            {"attempt_number": True},
+            TypeError
+        ),
+        (
+            {"attempt_number": 0},
+            ValueError
+        ),
+        (
+            {"retry_outcome": ""},
+            ValueError
+        ),
+        (
+            {"retry_outcome": "INVALID"},
+            ValueError
+        ),
+        (
+            {"retry_outcome": "FAILED", "error_category": None},
+            TypeError
+        ),
+        (
+            {"retry_outcome": "FAILED", "error_message": None},
+            TypeError
+        ),
+        (
+            {"retry_outcome": "FAILED", "error_category": " ", "error_message": "Message"},
+            ValueError
+        ),
+        (
+            {"retry_outcome": "FAILED", "error_category": "ERROR", "error_message": " "},
+            ValueError
+        ),
+        (
+            {"retry_outcome": "SUCCEEDED", "error_category": "ERROR"},
+            ValueError
+        ),
+        (
+            {"final_attempt": 1},
+            TypeError
+        )
+    ]
+
+    for overrides, exception in invalid_completion_inputs:
+
+        arguments = {
+            "analytics_engine": engine,
+            "event_id": validation_event_id,
+            "attempt_number": validation_attempt,
+            "retry_outcome": "SUCCEEDED",
+            "error_category": None,
+            "error_message": None,
+            "final_attempt": False
+        }
+
+        arguments.update(overrides)
+
+        expect_exception(
+            exception,
+            complete_customer_event_retry,
+            **arguments
+        )
+
+    assert_parent_state(validation_event_id, 1, "RETRYING")
+
+    assert_history_state(
+        validation_event_id,
+        1,
+        "IN_PROGRESS"
+    )
+
+    print("PASS: Retry completion input validation")
+
+
+    # =================================================
+    # TEST 15: Missing failure record during completion
+    # =================================================
+
+    expect_exception(
+        ValueError,
+        complete_customer_event_retry,
+        engine,
+        get_test_event_id(11),
+        1,
+        "SUCCEEDED"
+    )
+
+    print("PASS: Missing failure record rejected during completion")
+
+
+    # =================================================
+    # TEST 16: Incorrect attempt number
+    # =================================================
+
+    mismatch_event_id = get_test_event_id(12)
+
+    create_failure_record(mismatch_event_id)
+
+    mismatch_attempt = start_retry(mismatch_event_id)
+
+    expect_exception(
+        ValueError,
+        complete_customer_event_retry,
+        engine,
+        mismatch_event_id,
+        mismatch_attempt + 1,
+        "SUCCEEDED"
+    )
+
+    assert_parent_state(mismatch_event_id, 1, "RETRYING")
+
+    assert_history_state(
+        mismatch_event_id,
+        1,
+        "IN_PROGRESS"
+    )
+
+    print("PASS: Incorrect attempt number rejected")
+
+
+    # =================================================
+    # TEST 17: Retry completion rejected for non-retrying
+    # =================================================
+
+    expect_exception(
+        ValueError,
+        complete_customer_event_retry,
+        engine,
+        success_event_id,
+        1,
+        "SUCCEEDED"
+    )
+
+    print("PASS: Completion rejected when parent is not RETRYING")
+
+
+    # =================================================
+    # TEST 18: Already completed retry cannot be completed again
+    # =================================================
+
+    expect_exception(
+        ValueError,
+        complete_customer_event_retry,
+        engine,
+        success_event_id,
+        1,
+        "SUCCEEDED"
+    )
+
+    print("PASS: Duplicate retry completion rejected")
+
+
+    # =================================================
+    # TEST 19: Retry initiation transaction rollback
+    # =================================================
+
+    print("\n========== TRANSACTION ROLLBACK TESTS ==========\n")
+
+    rollback_event_id = get_test_event_id(13)
 
     create_failure_record(rollback_event_id)
-
-    # Insert an existing attempt 1 to deliberately cause
-    # a duplicate (event_id, attempt_number) constraint violation.
 
     with engine.begin() as conn:
         conn.execute(text("""
@@ -449,21 +755,21 @@ try:
 
     expect_exception(
         IntegrityError,
-        record_customer_event_retry,
-        engine,
+        start_retry,
         rollback_event_id
     )
 
-    record = fetch_failure_record(rollback_event_id)
-    history = fetch_retry_history(rollback_event_id)
+    assert_parent_state(rollback_event_id, 0, "OPEN")
 
-    assert_true(record["retry_count"] == 0, "Rollback failed: retry_count changed.")
-    assert_true(record["resolution_status"] == "OPEN", "Rollback failed: status changed.")
-    assert_true(len(history) == 1, "Pre-existing retry history should remain unchanged.")
+    assert_true(
+        len(fetch_retry_history(rollback_event_id)) == 1,
+        "Pre-existing retry history should remain unchanged."
+    )
 
     print("PASS: Retry initiation transaction rollback")
 
-    print("\n========== ALL TESTS PASSED ==========\n")
+
+    print("\n========== ALL CUSTOMER EVENT FAILURE LOGGER TESTS PASSED ==========\n")
 
 
 finally:
