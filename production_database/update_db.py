@@ -114,16 +114,16 @@ def update_customer(conn, customer_id, phone_number, wallet_balance, account_sta
                         {parameters}
                         )
                 """)
-        event_id = conn.execute(insert_event_data,event_data).scalar_one()
+        event_id = conn.execute(insert_event_data, event_data).scalar_one()
 
         event_metadata = {
             "customer_id": customers_record_after_update.get("customer_id"),
-            "event_id":event_id,
+            "event_id": event_id,
             "event_type": "customer_update",
             "event_sequence": next_event_sequence,
             "effective_at": sysutcdatetime,
             "recorded_at": sysutcdatetime
-            }
+        }
 
     if has_changes:
         return event_metadata
