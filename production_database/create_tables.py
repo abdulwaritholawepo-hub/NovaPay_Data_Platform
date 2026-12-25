@@ -26,7 +26,7 @@ with engine.begin() as conn:
              gender      VARCHAR(10) NOT NULL,
              account_number VARCHAR(20) UNIQUE NOT NULL,
              wallet_balance DECIMAL(18,2) DEFAULT 0.00 NOT NULL,
-             account_status VARCHAR(20) NULL,
+             account_status VARCHAR(20) NOT NULL,
              created_at     DATETIME2 NOT NULL
              ) 
              END
@@ -49,12 +49,19 @@ with engine.begin() as conn:
              city VARCHAR(50) NULL,
              state VARCHAR(50) NULL,
              account_number VARCHAR(20) UNIQUE NOT NULL,
-             merchant_status VARCHAR(20) NULL,
+             merchant_status VARCHAR(20) NOT NULL,
              created_at DATETIME2 NOT NULL
              )
              END
              """)
     )
+    conn.execute(text("""
+    ALTER TABLE dbo.Customers
+    ALTER COLUMN account_status VARCHAR(20) NOT NULL;
+
+    ALTER TABLE dbo.Merchants
+    ALTER COLUMN merchant_status VARCHAR(20) NOT NULL;
+"""))
     logger.info("Merchants table checked/created successfully")
 
     logger.info("Checking whether transactions table exists")
@@ -66,13 +73,13 @@ with engine.begin() as conn:
              transaction_id INTEGER IDENTITY(1,1) PRIMARY KEY,
              sender_id INTEGER NOT NULL,
              receiver_id INTEGER NOT NULL,
-             receiver_type VARCHAR(30) NULL,
+             receiver_type VARCHAR(30) NOT NULL,
              amount DECIMAL(18,2) NOT NULL,
              currency VARCHAR(10) NOT NULL,
-             payment_method VARCHAR(30) NULL,
-             transaction_category VARCHAR(30) NULL,
-             transaction_direction VARCHAR(10) NULL,
-             status VARCHAR(20) NULL,
+             payment_method VARCHAR(30) NOT NULL,
+             transaction_category VARCHAR(30) NOT NULL,
+             transaction_direction VARCHAR(10) NOT NULL,
+             status VARCHAR(20) NOT NULL,
              reference_number VARCHAR(100) UNIQUE NOT NULL,
              narration VARCHAR(255) NULL,
              created_at DATETIME2 NOT NULL
@@ -80,6 +87,22 @@ with engine.begin() as conn:
              END
              """)
                     )
+    conn.execute(text("""
+    ALTER TABLE dbo.Transactions
+    ALTER COLUMN receiver_type VARCHAR(30) NOT NULL;
+
+    ALTER TABLE dbo.Transactions
+    ALTER COLUMN payment_method VARCHAR(30) NOT NULL;
+
+    ALTER TABLE dbo.Transactions
+    ALTER COLUMN transaction_category VARCHAR(30) NOT NULL;
+
+    ALTER TABLE dbo.Transactions
+    ALTER COLUMN transaction_direction VARCHAR(10) NOT NULL;
+
+    ALTER TABLE dbo.Transactions
+    ALTER COLUMN status VARCHAR(20) NOT NULL;
+"""))
     logger.info("Transactions table checked/created successfully")
     conn.execute(text("""
         IF OBJECT_ID('dbo.CustomerChangeEvents', 'U') IS NULL

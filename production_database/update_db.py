@@ -129,3 +129,4 @@ def update_customer(conn, customer_id, phone_number, wallet_balance, account_sta
         return event_metadata
     else:
         return None
+    
