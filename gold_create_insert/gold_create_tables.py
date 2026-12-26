@@ -67,7 +67,6 @@ BEGIN
 	    merchant_key INT IDENTITY (1,1) PRIMARY KEY NOT NULL,
 	    merchant_id INT NOT NULL,
         account_number VARCHAR(20) NOT NULL,
-	    merchant_code VARCHAR(20) NOT NULL,
 	    merchant_name VARCHAR (150) NOT NULL,
 	    category VARCHAR(100) NULL,
 	    segment VARCHAR(100) NULL,
