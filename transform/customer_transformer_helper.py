@@ -59,7 +59,7 @@ def clean_transform_value(key, val, missing_values):
             return clean_account_number(val=val)
 
         if key in {"first_name", "last_name"} and val:
-            return val.capitalize()
+            return val.title()
 
         if key == "email" and val:
             return clean_email(val=val)
