@@ -1,3 +1,4 @@
+
 import sys
 import os
 
@@ -15,14 +16,8 @@ from extract_response_validator.merchants_response_validator import (
 
 from transform.merchant_transformer_helper import (
     MERCHANT_COLUMN_ORDER,
-    MISSING_VALUES,
     INVALID_MERCHANT_ID,
     INVALID_MERCHANT_NAME,
-    INVALID_MERCHANT_CATEGORY,
-    INVALID_MERCHANT_EMAIL,
-    INVALID_PHONE_NUMBER,
-    INVALID_MERCHANT_CITY,
-    INVALID_MERCHANT_STATE,
     INVALID_ACCOUNT_NUMBER,
     INVALID_MERCHANT_STATUS,
     INVALID_CREATED_AT,
@@ -56,6 +51,15 @@ def transform_merchants(merchant_data=None):
     duplicate_merchant_ids = 0
     duplicate_account_numbers = 0
     duplicate_emails = 0
+
+    # Track missing or invalid optional fields.
+    field_quality_issues = {
+        "category": 0,
+        "email": 0,
+        "phone_number": 0,
+        "city": 0,
+        "state": 0
+    }
 
     logger.info("VALIDATION | Starting merchant response validation")
 
@@ -141,58 +145,6 @@ def transform_merchants(merchant_data=None):
             skipped_records += 1
             continue
 
-        # Category is nullable, but an invalid category is not accepted.
-        if category == INVALID_MERCHANT_CATEGORY:
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid category",
-                total_records
-            )
-            skipped_records += 1
-            continue
-
-        # Validate email.
-        if (
-            email is None
-            or not email
-            or email == INVALID_MERCHANT_EMAIL
-        ):
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing email",
-                total_records
-            )
-            skipped_records += 1
-            continue
-
-        # Validate phone number.
-        if (
-            phone_number is None
-            or phone_number == INVALID_PHONE_NUMBER
-        ):
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing phone_number",
-                total_records
-            )
-            skipped_records += 1
-            continue
-
-        # City and state are nullable.
-        # However, invalid sentinel values must not pass.
-        if city == INVALID_MERCHANT_CITY:
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid city",
-                total_records
-            )
-            skipped_records += 1
-            continue
-
-        if state == INVALID_MERCHANT_STATE:
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid state",
-                total_records
-            )
-            skipped_records += 1
-            continue
-
         # Validate account number.
         if (
             account_number is None
@@ -230,6 +182,27 @@ def transform_merchants(merchant_data=None):
             skipped_records += 1
             continue
 
+        # Track field-level quality issues.
+        optional_fields = {
+            "category": category,
+            "email": email,
+            "phone_number": phone_number,
+            "city": city,
+            "state": state
+        }
+
+        for field, value in optional_fields.items():
+
+            if value is None:
+                field_quality_issues[field] += 1
+
+                logger.warning(
+                    "DATA QUALITY | Record=%d | field=%s | "
+                    "missing or invalid optional value",
+                    total_records,
+                    field
+                )
+
         # Duplicate merchant ID detection.
         if merchant_id in seen_merchant_ids:
 
@@ -255,25 +228,11 @@ def transform_merchants(merchant_data=None):
             duplicate_account_numbers += 1
             continue
 
-        
-
         # Email duplication does not cause the record to be skipped.
         email, email_domain, duplicate_email = transform_email(
             email,
             seen_emails
         )
-
-        if (
-            email is None
-            or email_domain is None
-            or duplicate_email is None
-        ):
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid email transformation",
-                total_records
-            )
-            skipped_records += 1
-            continue
 
         merchant_dict["email"] = email
         merchant_dict["email_domain"] = email_domain
@@ -303,14 +262,6 @@ def transform_merchants(merchant_data=None):
             merchant_status
         )
 
-        if merchant_dict["is_active"] is None:
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid is_active derivation",
-                total_records
-            )
-            skipped_records += 1
-            continue
-
         # Derive merchant tenure.
         (
             merchant_tenure_days,
@@ -338,17 +289,12 @@ def transform_merchants(merchant_data=None):
             for column in MERCHANT_COLUMN_ORDER
         }
 
-        # Final protection against invalid required output values.
+        # Validate essential output fields only.
         required_output_fields = [
             "merchant_id",
             "merchant_name",
-            "email",
-            "email_domain",
-            "duplicate_email",
-            "phone_number",
             "account_number",
             "merchant_status",
-            "is_active",
             "created_at",
             "merchant_tenure_days",
             "tenure_category"
@@ -370,6 +316,7 @@ def transform_merchants(merchant_data=None):
         # Register valid unique identifiers.
         seen_merchant_ids.add(merchant_id)
         seen_account_numbers.add(account_number)
+
         successful_records += 1
         transformed_merchants_list.append(ordered_merchant)
 
@@ -384,13 +331,14 @@ def transform_merchants(merchant_data=None):
         "SUMMARY | Transformation completed | "
         "total=%d | successful=%d | skipped=%d | "
         "duplicate_merchant_ids=%d | duplicate_account_numbers=%d | "
-        "duplicate_emails=%d",
+        "duplicate_emails=%d | field_quality_issues=%s",
         total_records,
         successful_records,
         skipped_records,
         duplicate_merchant_ids,
         duplicate_account_numbers,
-        duplicate_emails
+        duplicate_emails,
+        field_quality_issues
     )
 
     return transformed_merchants_list
