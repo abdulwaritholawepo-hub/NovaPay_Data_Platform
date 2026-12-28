@@ -1,356 +1,170 @@
-from extract_response_validator.response_validator import validate_extracts
-import sys
-import os
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import pytest
 
-
-# --------------------------------------------------
-# Test data
-# --------------------------------------------------
-
-REQUIRED_FIELDS = [
-    "customer_id",
-    "first_name",
-    "account_status",
-    "phone_number",
-]
-
-NON_NULLABLE_FIELDS = [
-    "customer_id",
-    "first_name",
-    "account_status",
-]
-
-NULLABLE_FIELDS = [
-    "phone_number",
-]
+from extract_response_validator.merchants_response_validator import (
+    merchants_response_validator,
+)
 
 
-VALID_CUSTOMER = {
-    "customer_id": 1,
-    "first_name": "Maryam",
-    "account_status": "Active",
-    "phone_number": None,
-}
+@pytest.fixture
+def valid_merchant():
+    return {
+        "merchant_id": 1,
+        "merchant_name": "Shoprite Ikeja",
+        "category": "Supermarket",
+        "email": "shoprite@example.com",
+        "phone_number": "+2348012345678",
+        "city": "Ikeja",
+        "state": "Lagos",
+        "account_number": "1234567890",
+        "merchant_status": "Active",
+        "created_at": "2024-01-15T10:30:00",
+    }
 
 
-# --------------------------------------------------
-# 1. Valid input tests
-# --------------------------------------------------
+def test_supplied_merchant_data_passes_validation(valid_merchant):
+    result = merchants_response_validator(data=[valid_merchant])
 
-def test_valid_extracts_are_returned():
-    extracts = [VALID_CUSTOMER.copy()]
+    assert result == [valid_merchant]
 
-    result = validate_extracts(
-        extracts,
-        "customer",
-        REQUIRED_FIELDS,
-        NON_NULLABLE_FIELDS,
-        NULLABLE_FIELDS,
+
+def test_multiple_supplied_merchants_pass_validation(valid_merchant):
+    second_merchant = valid_merchant.copy()
+    second_merchant.update({
+        "merchant_id": 2,
+        "merchant_name": "Jumia Online Store",
+        "email": "jumia@example.com",
+        "phone_number": "+2348098765432",
+        "account_number": "1234567891",
+    })
+
+    result = merchants_response_validator(
+        data=[valid_merchant, second_merchant]
     )
 
-    assert result == extracts
+    assert len(result) == 2
+    assert result[0]["merchant_id"] == 1
+    assert result[1]["merchant_id"] == 2
 
 
-def test_nullable_field_accepts_none():
-    extracts = [VALID_CUSTOMER.copy()]
+def test_nullable_fields_accept_none(valid_merchant):
+    merchant = valid_merchant.copy()
+    merchant["category"] = None
+    merchant["city"] = None
+    merchant["state"] = None
 
-    result = validate_extracts(
-        extracts,
-        "customer",
-        REQUIRED_FIELDS,
-        NON_NULLABLE_FIELDS,
-        NULLABLE_FIELDS,
-    )
+    result = merchants_response_validator(data=[merchant])
 
-    assert result[0]["phone_number"] is None
-
-
-def test_nullable_field_accepts_valid_value():
-    customer = VALID_CUSTOMER.copy()
-    customer["phone_number"] = "08030123456"
-
-    extracts = [customer]
-
-    result = validate_extracts(
-        extracts,
-        "customer",
-        REQUIRED_FIELDS,
-        NON_NULLABLE_FIELDS,
-        NULLABLE_FIELDS,
-    )
-
-    assert result[0]["phone_number"] == "08030123456"
+    assert result[0]["category"] is None
+    assert result[0]["city"] is None
+    assert result[0]["state"] is None
 
 
-def test_non_nullable_fields_accept_valid_values():
-    extracts = [VALID_CUSTOMER.copy()]
+def test_nullable_fields_must_still_be_present(valid_merchant):
+    merchant = valid_merchant.copy()
+    del merchant["category"]
 
-    result = validate_extracts(
-        extracts,
-        "customer",
-        REQUIRED_FIELDS,
-        NON_NULLABLE_FIELDS,
-        NULLABLE_FIELDS,
-    )
-
-    assert result[0]["customer_id"] == 1
-    assert result[0]["first_name"] == "Maryam"
-    assert result[0]["account_status"] == "Active"
+    with pytest.raises(
+        ValueError,
+        match="category is not present in the merchant data",
+    ):
+        merchants_response_validator(data=[merchant])
 
 
-def test_zero_is_not_rejected():
-    required_fields = ["transaction_id", "amount"]
-    non_nullable_fields = ["transaction_id", "amount"]
-
-    extracts = [{
-        "transaction_id": 0,
-        "amount": 0,
-    }]
-
-    result = validate_extracts(
-        extracts,
-        "transaction",
-        required_fields,
-        non_nullable_fields,
-    )
-
-    assert result[0]["transaction_id"] == 0
-    assert result[0]["amount"] == 0
-
-
-def test_false_is_not_rejected():
-    required_fields = ["customer_id", "is_active"]
-    non_nullable_fields = ["customer_id", "is_active"]
-
-    extracts = [{
-        "customer_id": 1,
-        "is_active": False,
-    }]
-
-    result = validate_extracts(
-        extracts,
-        "customer",
-        required_fields,
-        non_nullable_fields,
-    )
-
-    assert result[0]["is_active"] is False
-
-
-# --------------------------------------------------
-# 2. Extract-level validation tests
-# --------------------------------------------------
-
-def test_non_list_extracts_raise_type_error():
-    with pytest.raises(TypeError):
-        validate_extracts(
-            {},
-            "customer",
-            REQUIRED_FIELDS,
-            NON_NULLABLE_FIELDS,
-            NULLABLE_FIELDS,
-        )
-
-
-def test_empty_extracts_raise_value_error():
-    with pytest.raises(ValueError, match="empty"):
-        validate_extracts(
-            [],
-            "customer",
-            REQUIRED_FIELDS,
-            NON_NULLABLE_FIELDS,
-            NULLABLE_FIELDS,
-        )
-
-
-def test_non_dictionary_record_raises_type_error():
-    extracts = ["invalid record"]
-
-    with pytest.raises(TypeError):
-        validate_extracts(
-            extracts,
-            "customer",
-            REQUIRED_FIELDS,
-            NON_NULLABLE_FIELDS,
-            NULLABLE_FIELDS,
-        )
-
-
-# --------------------------------------------------
-# 3. Required-field presence tests
-# --------------------------------------------------
-
-def test_missing_nullable_field_raises_value_error():
-    customer = VALID_CUSTOMER.copy()
-    del customer["phone_number"]
-
-    with pytest.raises(ValueError, match="phone_number"):
-        validate_extracts(
-            [customer],
-            "customer",
-            REQUIRED_FIELDS,
-            NON_NULLABLE_FIELDS,
-            NULLABLE_FIELDS,
-        )
-
-
-def test_missing_non_nullable_field_raises_value_error():
-    customer = VALID_CUSTOMER.copy()
-    del customer["first_name"]
-
-    with pytest.raises(ValueError, match="first_name"):
-        validate_extracts(
-            [customer],
-            "customer",
-            REQUIRED_FIELDS,
-            NON_NULLABLE_FIELDS,
-            NULLABLE_FIELDS,
-        )
-
-
-# --------------------------------------------------
-# 4. NULL and empty-string validation tests
-# --------------------------------------------------
-
-def test_none_in_non_nullable_field_raises_value_error():
-    customer = VALID_CUSTOMER.copy()
-    customer["account_status"] = None
-
-    with pytest.raises(ValueError, match="NULL"):
-        validate_extracts(
-            [customer],
-            "customer",
-            REQUIRED_FIELDS,
-            NON_NULLABLE_FIELDS,
-            NULLABLE_FIELDS,
-        )
-
-
-def test_empty_string_in_nullable_field_raises_value_error():
-    customer = VALID_CUSTOMER.copy()
-    customer["phone_number"] = ""
-
-    with pytest.raises(ValueError, match="empty value"):
-        validate_extracts(
-            [customer],
-            "customer",
-            REQUIRED_FIELDS,
-            NON_NULLABLE_FIELDS,
-            NULLABLE_FIELDS,
-        )
-
-
-def test_empty_string_in_non_nullable_field_raises_value_error():
-    customer = VALID_CUSTOMER.copy()
-    customer["first_name"] = ""
-
-    with pytest.raises(ValueError, match="empty value"):
-        validate_extracts(
-            [customer],
-            "customer",
-            REQUIRED_FIELDS,
-            NON_NULLABLE_FIELDS,
-            NULLABLE_FIELDS,
-        )
-
-
-# --------------------------------------------------
-# 5. Field classification configuration tests
-# --------------------------------------------------
-
-def test_required_field_missing_from_both_classification_lists():
-    non_nullable_fields = [
-        "customer_id",
-        "first_name",
-    ]
-
-    with pytest.raises(ValueError):
-        validate_extracts(
-            [VALID_CUSTOMER.copy()],
-            "customer",
-            REQUIRED_FIELDS,
-            non_nullable_fields,
-            NULLABLE_FIELDS,
-        )
-
-
-def test_required_field_in_both_classification_lists():
-    nullable_fields = [
-        "phone_number",
-        "first_name",
-    ]
-
-    with pytest.raises(ValueError):
-        validate_extracts(
-            [VALID_CUSTOMER.copy()],
-            "customer",
-            REQUIRED_FIELDS,
-            NON_NULLABLE_FIELDS,
-            nullable_fields,
-        )
-
-
-def test_nullable_field_not_in_required_fields():
-    nullable_fields = [
-        "phone_number",
+@pytest.mark.parametrize(
+    "field",
+    [
+        "merchant_id",
+        "merchant_name",
         "email",
-    ]
+        "phone_number",
+        "account_number",
+        "merchant_status",
+        "created_at",
+    ],
+)
+def test_missing_non_nullable_field_is_rejected(valid_merchant, field):
+    merchant = valid_merchant.copy()
+    del merchant[field]
 
-    with pytest.raises(ValueError):
-        validate_extracts(
-            [VALID_CUSTOMER.copy()],
-            "customer",
-            REQUIRED_FIELDS,
-            NON_NULLABLE_FIELDS,
-            nullable_fields,
-        )
+    with pytest.raises(
+        ValueError,
+        match=f"{field} is not present in the merchant data",
+    ):
+        merchants_response_validator(data=[merchant])
 
 
-def test_non_nullable_field_not_in_required_fields():
-    non_nullable_fields = [
-        "customer_id",
-        "first_name",
-        "account_status",
+@pytest.mark.parametrize(
+    "field",
+    [
+        "merchant_id",
+        "merchant_name",
         "email",
-    ]
+        "phone_number",
+        "account_number",
+        "merchant_status",
+        "created_at",
+    ],
+)
+def test_none_non_nullable_field_is_rejected(valid_merchant, field):
+    merchant = valid_merchant.copy()
+    merchant[field] = None
 
     with pytest.raises(ValueError):
-        validate_extracts(
-            [VALID_CUSTOMER.copy()],
-            "customer",
-            REQUIRED_FIELDS,
-            non_nullable_fields,
-            NULLABLE_FIELDS,
-        )
+        merchants_response_validator(data=[merchant])
 
 
-# --------------------------------------------------
-# 6. Default nullable_fields behaviour
-# --------------------------------------------------
+@pytest.mark.parametrize(
+    "field",
+    [
+        "merchant_id",
+        "merchant_name",
+        "email",
+        "phone_number",
+        "account_number",
+        "merchant_status",
+        "created_at",
+    ],
+)
+def test_empty_non_nullable_field_is_rejected(valid_merchant, field):
+    merchant = valid_merchant.copy()
+    merchant[field] = ""
 
-def test_nullable_fields_default_to_empty_list():
-    required_fields = [
-        "customer_id",
-        "first_name",
-    ]
+    with pytest.raises(ValueError):
+        merchants_response_validator(data=[merchant])
 
-    non_nullable_fields = [
-        "customer_id",
-        "first_name",
-    ]
 
-    extracts = [{
-        "customer_id": 1,
-        "first_name": "Maryam",
-    }]
+@pytest.mark.parametrize(
+    "field",
+    ["category", "city", "state"],
+)
+def test_empty_nullable_field_is_rejected(valid_merchant, field):
+    merchant = valid_merchant.copy()
+    merchant[field] = ""
 
-    result = validate_extracts(
-        extracts,
-        "customer",
-        required_fields,
-        non_nullable_fields,
-    )
+    with pytest.raises(ValueError):
+        merchants_response_validator(data=[merchant])
 
-    assert result == extracts
+
+def test_empty_input_list_is_rejected():
+    with pytest.raises(
+        ValueError,
+        match="Extracted merchant data is empty",
+    ):
+        merchants_response_validator(data=[])
+
+
+def test_non_list_input_is_rejected(valid_merchant):
+    with pytest.raises(
+        TypeError,
+        match="merchant data is not a list",
+    ):
+        merchants_response_validator(data=valid_merchant)
+
+
+def test_non_dictionary_record_is_rejected():
+    with pytest.raises(
+        TypeError,
+        match="merchant data is not a dictionary",
+    ):
+        merchants_response_validator(data=["invalid merchant record"])

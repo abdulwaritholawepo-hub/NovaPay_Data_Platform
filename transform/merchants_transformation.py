@@ -59,10 +59,9 @@ def transform_merchants(merchant_data=None):
 
     logger.info("VALIDATION | Starting merchant response validation")
 
-    if merchant_data is None:
-        validated_merchants = merchants_response_validator()
-    else:
-        validated_merchants = merchant_data
+    validated_merchants = merchants_response_validator(
+        data=merchant_data
+    )
 
     logger.info(
         "VALIDATION | Merchant response validation completed | records=%d",
@@ -256,9 +255,7 @@ def transform_merchants(merchant_data=None):
             duplicate_account_numbers += 1
             continue
 
-        # Register valid unique identifiers.
-        seen_merchant_ids.add(merchant_id)
-        seen_account_numbers.add(account_number)
+        
 
         # Email duplication does not cause the record to be skipped.
         email, email_domain, duplicate_email = transform_email(
@@ -370,6 +367,9 @@ def transform_merchants(merchant_data=None):
             skipped_records += 1
             continue
 
+        # Register valid unique identifiers.
+        seen_merchant_ids.add(merchant_id)
+        seen_account_numbers.add(account_number)
         successful_records += 1
         transformed_merchants_list.append(ordered_merchant)
 
