@@ -10,6 +10,7 @@ from config import logging_config
 from production_database.production_DB_connection import production_database_engine_connection
 from production_database.id_query_functions import get_customer_ids, get_merchant_ids
 from production_database.customer_creation import create_customer
+from production_database.merchant_creation import create_merchant
 logger = logging.getLogger(__name__)
 
 
@@ -510,21 +511,7 @@ def seed_database():
         len(merchants)
     )
 
-
-    insert_merchants = text("""
-    INSERT INTO Merchants (
-        merchant_name, category, email, phone_number, city, state,
-        account_number, merchant_status, created_at
-    )
-    SELECT
-        :merchant_name, :category, :email, :phone_number, :city, :state,
-        :account_number, :merchant_status, :created_at
-    WHERE NOT EXISTS (
-        SELECT 1
-        FROM Merchants
-        WHERE account_number = :account_number
-        )
-    """)
+    
 
     insert_transactions = text("""
         INSERT INTO Transactions (
@@ -568,7 +555,12 @@ def seed_database():
             create_customer(conn=conn, customer_data=customer)
 
         logger.info("Inserting %d merchants", len(merchants))
-        conn.execute(insert_merchants, merchants)
+
+        for merchant in merchants:
+            create_merchant(
+                conn=conn,
+                merchant_data=merchant
+            )
 
        
         customer_ids = get_customer_ids(conn=conn)

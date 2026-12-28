@@ -1,82 +1,99 @@
+from config import logging_config
+from transform.merchant_transformer_helper import (
+    MERCHANT_COLUMN_ORDER,
+    MISSING_VALUES,
+    INVALID_MERCHANT_ID,
+    INVALID_MERCHANT_NAME,
+    INVALID_MERCHANT_CATEGORY,
+    INVALID_MERCHANT_EMAIL,
+    INVALID_PHONE_NUMBER,
+    INVALID_MERCHANT_CITY,
+    INVALID_MERCHANT_STATE,
+    INVALID_ACCOUNT_NUMBER,
+    INVALID_MERCHANT_STATUS,
+    INVALID_CREATED_AT,
+    cleaning_key_value,
+    transform_email,
+    transform_segment,
+    transform_location,
+    transform_is_active,
+    transform_merchant_tenure
+)
+from extract_response_validator.merchants_response_validator import (
+    merchants_response_validator
+)
+from datetime import datetime
+import logging
 import sys
 import os
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from transform.customer_transformer_helper import (
-    calculate_account_tenure,
-    get_wallet_segment,
-    get_risk_details,
-    get_customer_initials,
-    get_full_name,
-    get_customer_age_details,
-    get_email_domain,
-    clean_transform_value,
-    COLUMN_ORDER,
-    MISSING_VALUES,
-    INVALID_CUSTOMER_ID,
-    INVALID_ACCOUNT_NUMBER,
-    INVALID_ACCOUNT_DATE,
-    INVALID_PHONE_NUMBER,
-    INVALID_AGE,
-    INVALID_EMAIL_ADDRESS
 
+sys.path.append(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
-from datetime import datetime, date
-from extract_response_validator.customer_response_validator import customer_response_validator
-import logging
-from config import logging_config
+
 
 logger = logging.getLogger(__name__)
 
-def transform_customers(customer_data=None):
-    logger.info("START | Customer transformation started")
 
-    transform_customers_list = []
-    seen_customer_ids = set()
-    seen_emails = set()
+def transform_merchants(merchant_data=None):
+
+    logger.info("START | Merchant transformation started")
+
+    transformed_merchants_list = []
+
+    seen_merchant_ids = set()
     seen_account_numbers = set()
+    seen_emails = set()
+
     total_records = 0
-
-
     successful_records = 0
     skipped_records = 0
-    duplicate_customer_ids = 0
+
+    duplicate_merchant_ids = 0
     duplicate_account_numbers = 0
     duplicate_emails = 0
-    logger.info("VALIDATION | Starting customer response validation")
 
+    logger.info("VALIDATION | Starting merchant response validation")
 
-    validated_customers = customer_response_validator(data=customer_data)
+    if merchant_data is None:
+        validated_merchants = merchants_response_validator()
+    else:
+        validated_merchants = merchant_data
 
     logger.info(
-        "VALIDATION | Customer response validation completed | records=%d",
-        len(validated_customers)
+        "VALIDATION | Merchant response validation completed | records=%d",
+        len(validated_merchants)
     )
-    
-    for customer in validated_customers:
-        customer_dict = {}
-        failure_flag = False
+
+    for merchant in validated_merchants:
+
         total_records += 1
+        merchant_dict = {}
+        failure_flag = False
 
         logger.info(
             "RECORD TRANSFORMATION | Transforming record=%d",
             total_records
         )
 
-        for key, value in customer.items():
+        # Clean every supplied field individually.
+        for key, value in merchant.items():
+
             try:
-                customer_dict[key] = clean_transform_value(
+                merchant_dict[key] = cleaning_key_value(
                     key=key,
-                    val=value,
-                    missing_values=MISSING_VALUES,
+                    value=value
                 )
+
             except ValueError as error:
+
                 logger.warning(
                     "ERROR | Skipping record=%d | field=%s | reason=%s",
                     total_records,
                     key,
                     error
                 )
-                
+
                 failure_flag = True
                 break
 
@@ -84,44 +101,70 @@ def transform_customers(customer_data=None):
             skipped_records += 1
             continue
 
-        customer_id = customer_dict.get("customer_id")
-        first_name = customer_dict.get("first_name")        
-        last_name = customer_dict.get("last_name")
-        phone_number = customer_dict.get("phone_number")
-        email = customer_dict.get("email")
-        account_number = customer_dict.get("account_number")
-        created_at = customer_dict.get("created_at")
-        date_of_birth = customer_dict.get("date_of_birth")
-        gender = customer_dict.get("gender")
-        wallet_balance = customer_dict.get("wallet_balance")
-        account_status = customer_dict.get("account_status")
+        # Retrieve cleaned source fields.
+        merchant_id = merchant_dict.get("merchant_id")
+        merchant_name = merchant_dict.get("merchant_name")
+        category = merchant_dict.get("category")
+        email = merchant_dict.get("email")
+        phone_number = merchant_dict.get("phone_number")
+        city = merchant_dict.get("city")
+        state = merchant_dict.get("state")
+        account_number = merchant_dict.get("account_number")
+        merchant_status = merchant_dict.get("merchant_status")
+        created_at = merchant_dict.get("created_at")
 
-
-        if customer_id == INVALID_CUSTOMER_ID or customer_id is None:
+        # Validate merchant ID.
+        if (
+            merchant_id is None
+            or merchant_id == INVALID_MERCHANT_ID
+        ):
             logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing customer_id",
+                "VALIDATION | Skipping record=%d | invalid/missing merchant_id",
                 total_records
             )
             skipped_records += 1
             continue
 
-        if first_name  is None or not first_name:
+        # Validate merchant name.
+        if (
+            merchant_name is None
+            or not merchant_name
+            or merchant_name == INVALID_MERCHANT_NAME
+        ):
             logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing first_name",
+                "VALIDATION | Skipping record=%d | invalid/missing merchant_name",
                 total_records
             )
             skipped_records += 1
             continue
 
-        if last_name  is None or not last_name:
+        # Category is nullable, but an invalid category is not accepted.
+        if category == INVALID_MERCHANT_CATEGORY:
             logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing last_name",
+                "VALIDATION | Skipping record=%d | invalid category",
                 total_records
             )
             skipped_records += 1
             continue
 
-        if phone_number is None or phone_number == INVALID_PHONE_NUMBER:
+        # Validate email.
+        if (
+            email is None
+            or not email
+            or email == INVALID_MERCHANT_EMAIL
+        ):
+            logger.warning(
+                "VALIDATION | Skipping record=%d | invalid/missing email",
+                total_records
+            )
+            skipped_records += 1
+            continue
+
+        # Validate phone number.
+        if (
+            phone_number is None
+            or phone_number == INVALID_PHONE_NUMBER
+        ):
             logger.warning(
                 "VALIDATION | Skipping record=%d | invalid/missing phone_number",
                 total_records
@@ -129,15 +172,29 @@ def transform_customers(customer_data=None):
             skipped_records += 1
             continue
 
-        if email is None or email == INVALID_EMAIL_ADDRESS:
+        # City and state are nullable.
+        # However, invalid sentinel values must not pass.
+        if city == INVALID_MERCHANT_CITY:
             logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing email",
+                "VALIDATION | Skipping record=%d | invalid city",
                 total_records
             )
             skipped_records += 1
             continue
-    
-        if account_number == INVALID_ACCOUNT_NUMBER or account_number is None:
+
+        if state == INVALID_MERCHANT_STATE:
+            logger.warning(
+                "VALIDATION | Skipping record=%d | invalid state",
+                total_records
+            )
+            skipped_records += 1
+            continue
+
+        # Validate account number.
+        if (
+            account_number is None
+            or account_number == INVALID_ACCOUNT_NUMBER
+        ):
             logger.warning(
                 "VALIDATION | Skipping record=%d | invalid/missing account_number",
                 total_records
@@ -145,182 +202,191 @@ def transform_customers(customer_data=None):
             skipped_records += 1
             continue
 
-        if created_at is None:
+        # Validate merchant status.
+        if (
+            merchant_status is None
+            or merchant_status == INVALID_MERCHANT_STATUS
+        ):
+            logger.warning(
+                "VALIDATION | Skipping record=%d | invalid/missing merchant_status",
+                total_records
+            )
+            skipped_records += 1
+            continue
+
+        # Validate created_at.
+        if (
+            created_at is None
+            or created_at == INVALID_CREATED_AT
+            or not isinstance(created_at, datetime)
+        ):
             logger.warning(
                 "VALIDATION | Skipping record=%d | invalid/missing created_at",
                 total_records
             )
             skipped_records += 1
             continue
-        if not isinstance(created_at, datetime):
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing created_at type",
-                total_records
-            )
-            skipped_records += 1
-            continue
 
-        if date_of_birth is None:
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing date_of_birth",
-                total_records
-            )
-            skipped_records += 1
-            continue
-        if not isinstance(date_of_birth, date):
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing date_of_birth type date",
-                total_records
-            )
-            skipped_records += 1
-            continue
-        if isinstance(date_of_birth, datetime):
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing date_of_birth type datetime",
-                total_records
-            )
-            skipped_records += 1
-            continue
+        # Duplicate merchant ID detection.
+        if merchant_id in seen_merchant_ids:
 
-        if gender is None or gender == "Unknown":
             logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing gender",
-                total_records
-            )
-            skipped_records += 1
-            continue
-
-        if wallet_balance is None or wallet_balance < 0:
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing wallet_balance",
-                total_records
-            )
-            skipped_records += 1
-            continue
-
-        if account_status is None or account_status == "Unknown":
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing account_status",
-                total_records
-            )
-            skipped_records += 1
-            continue
-
-        (
-            customer_dict["account_tenure_days"],
-            customer_dict["customer_lifetime_stage"]
-        ) = calculate_account_tenure(
-            customer_dict["created_at"],
-            customer_dict["date_of_birth"]
-        )
-        account_tenure_days = customer_dict.get("account_tenure_days")
-        customer_lifetime_stage =customer_dict.get("customer_lifetime_stage")
-        if account_tenure_days == INVALID_ACCOUNT_DATE:
-            logger.warning(
-                "VALIDATION | Skipping record=%d | invalid/missing account_tenure_days",
-                total_records
-            )
-            skipped_records += 1
-            continue
-
-
-
-        if customer_id in seen_customer_ids:
-            logger.warning(
-                "DUPLICATE DETECTION | Skipping record=%d | duplicate customer_id=%s",
+                "DUPLICATE DETECTION | Skipping record=%d | duplicate merchant_id=%s",
                 total_records,
-                customer_id
+                merchant_id
             )
-            skipped_records += 1
-            duplicate_customer_ids += 1
-            continue
-        else:
-            seen_customer_ids.add(customer_id)
 
+            skipped_records += 1
+            duplicate_merchant_ids += 1
+            continue
+
+        # Duplicate account number detection.
         if account_number in seen_account_numbers:
+
             logger.warning(
-                "DUPLICATE DETECTION | Skipping record=%d | duplicate account_number=%s",
-                total_records,
-                account_number
+                "DUPLICATE DETECTION | Skipping record=%d | duplicate account_number",
+                total_records
             )
+
             skipped_records += 1
             duplicate_account_numbers += 1
             continue
-        else:
-            seen_account_numbers.add(account_number)
 
-        if email in seen_emails:
+        # Register valid unique identifiers.
+        seen_merchant_ids.add(merchant_id)
+        seen_account_numbers.add(account_number)
+
+        # Email duplication does not cause the record to be skipped.
+        email, email_domain, duplicate_email = transform_email(
+            email,
+            seen_emails
+        )
+
+        if (
+            email is None
+            or email_domain is None
+            or duplicate_email is None
+        ):
+            logger.warning(
+                "VALIDATION | Skipping record=%d | invalid email transformation",
+                total_records
+            )
+            skipped_records += 1
+            continue
+
+        merchant_dict["email"] = email
+        merchant_dict["email_domain"] = email_domain
+        merchant_dict["duplicate_email"] = duplicate_email
+
+        if duplicate_email == "Duplicate":
+
+            duplicate_emails += 1
+
             logger.warning(
                 "DUPLICATE DETECTION | Retaining record=%d | duplicate email=%s",
                 total_records,
                 email
             )
-            customer_dict["duplicate_email"] = "Duplicate"
-            duplicate_emails += 1
-        else:
-            seen_emails.add(email)
-            customer_dict["duplicate_email"] ="Unique"
 
-        
-       
+        # Derive merchant segment.
+        merchant_dict["segment"] = transform_segment(category)
 
-
-        customer_dict["full_name"] = get_full_name(
-            customer_dict["first_name"],customer_dict["last_name"])
-
-        customer_dict["customer_initials"] = get_customer_initials(
-        customer_dict["first_name"],customer_dict["last_name"])
-
-
-        customer_dict["email_domain"] = get_email_domain(
-            customer_dict["email"]
+        # Derive merchant location.
+        merchant_dict["location"] = transform_location(
+            city,
+            state
         )
 
+        # Derive active status.
+        merchant_dict["is_active"] = transform_is_active(
+            merchant_status
+        )
+
+        if merchant_dict["is_active"] is None:
+            logger.warning(
+                "VALIDATION | Skipping record=%d | invalid is_active derivation",
+                total_records
+            )
+            skipped_records += 1
+            continue
+
+        # Derive merchant tenure.
         (
-            customer_dict["age"],
-            customer_dict["is_adult"],
-            customer_dict["eligibility"],
-            customer_dict["customer_segment"],
-        ) = get_customer_age_details(
-            customer_dict["date_of_birth"]
-        )
+            merchant_tenure_days,
+            tenure_category
+        ) = transform_merchant_tenure(created_at)
 
-      
+        if (
+            merchant_tenure_days is None
+            or tenure_category is None
+            or merchant_tenure_days < 0
+        ):
+            logger.warning(
+                "VALIDATION | Skipping record=%d | invalid merchant tenure",
+                total_records
+            )
+            skipped_records += 1
+            continue
 
-        customer_dict["wallet_segment"] = get_wallet_segment(
-            customer_dict["wallet_balance"]
-        )
+        merchant_dict["merchant_tenure_days"] = merchant_tenure_days
+        merchant_dict["tenure_category"] = tenure_category
 
-        (
-            customer_dict["risk_level"],
-            customer_dict["risk_flag"]
-        ) = get_risk_details(
-            customer_dict["account_status"],
-            customer_dict["wallet_balance"])
-
-        ordered_customer = {
-            column: customer_dict.get(column)
-            for column in COLUMN_ORDER
-
-
+        # Build the output using the established column order.
+        ordered_merchant = {
+            column: merchant_dict.get(column)
+            for column in MERCHANT_COLUMN_ORDER
         }
+
+        # Final protection against invalid required output values.
+        required_output_fields = [
+            "merchant_id",
+            "merchant_name",
+            "email",
+            "email_domain",
+            "duplicate_email",
+            "phone_number",
+            "account_number",
+            "merchant_status",
+            "is_active",
+            "created_at",
+            "merchant_tenure_days",
+            "tenure_category"
+        ]
+
+        invalid_output = any(
+            ordered_merchant.get(field) is None
+            for field in required_output_fields
+        )
+
+        if invalid_output:
+            logger.warning(
+                "VALIDATION | Skipping record=%d | missing required output field",
+                total_records
+            )
+            skipped_records += 1
+            continue
+
         successful_records += 1
+        transformed_merchants_list.append(ordered_merchant)
 
-
-        transform_customers_list.append(ordered_customer)
+        logger.info(
+            "SUCCESS | Merchant transformation completed | "
+            "record=%d | merchant_id=%s",
+            total_records,
+            merchant_id
+        )
 
     logger.info(
         "SUMMARY | Transformation completed | "
         "total=%d | successful=%d | skipped=%d | "
-        "duplicate_customer_ids=%d | duplicate_account_numbers=%d | "
+        "duplicate_merchant_ids=%d | duplicate_account_numbers=%d | "
         "duplicate_emails=%d",
         total_records,
         successful_records,
         skipped_records,
-        duplicate_customer_ids,
+        duplicate_merchant_ids,
         duplicate_account_numbers,
         duplicate_emails
     )
 
-    return transform_customers_list
-
+    return transformed_merchants_list

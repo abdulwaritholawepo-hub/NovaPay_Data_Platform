@@ -7,7 +7,6 @@ from transform.merchant_transformer_helper import (
     INVALID_MERCHANT_ID,
     INVALID_ACCOUNT_NUMBER,
     cleaning_key_value,
-    generate_merchant_code,
     transform_email,
     transform_segment,
     transform_location,
@@ -97,7 +96,6 @@ def transform_merchants():
             continue
         seen_merchant_ids.add(merchant_id)
         seen_account_numbers.add(account_number)
-        merchants_dict["merchant_code"] = generate_merchant_code(merchant_id)
 
         email, email_domain, duplicate_email = transform_email(
             email,

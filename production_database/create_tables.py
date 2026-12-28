@@ -55,13 +55,7 @@ with engine.begin() as conn:
              END
              """)
     )
-    conn.execute(text("""
-    ALTER TABLE dbo.Customers
-    ALTER COLUMN account_status VARCHAR(20) NOT NULL;
-
-    ALTER TABLE dbo.Merchants
-    ALTER COLUMN merchant_status VARCHAR(20) NOT NULL;
-"""))
+    
     logger.info("Merchants table checked/created successfully")
 
     logger.info("Checking whether transactions table exists")
@@ -87,22 +81,7 @@ with engine.begin() as conn:
              END
              """)
                     )
-    conn.execute(text("""
-    ALTER TABLE dbo.Transactions
-    ALTER COLUMN receiver_type VARCHAR(30) NOT NULL;
-
-    ALTER TABLE dbo.Transactions
-    ALTER COLUMN payment_method VARCHAR(30) NOT NULL;
-
-    ALTER TABLE dbo.Transactions
-    ALTER COLUMN transaction_category VARCHAR(30) NOT NULL;
-
-    ALTER TABLE dbo.Transactions
-    ALTER COLUMN transaction_direction VARCHAR(10) NOT NULL;
-
-    ALTER TABLE dbo.Transactions
-    ALTER COLUMN status VARCHAR(20) NOT NULL;
-"""))
+    
     logger.info("Transactions table checked/created successfully")
     conn.execute(text("""
         IF OBJECT_ID('dbo.CustomerChangeEvents', 'U') IS NULL
@@ -134,10 +113,46 @@ with engine.begin() as conn:
         END
     """))
     logger.info("CustomerChangeEvents table checked/created successfully")
+    conn.execute(text("""
+        IF OBJECT_ID('dbo.MerchantChangeEvents', 'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.MerchantChangeEvents (
+                event_id BIGINT IDENTITY(1,1) PRIMARY KEY,
+                merchant_id INT NOT NULL,
+                event_type VARCHAR(30) NOT NULL,
+                effective_at DATETIME2(7) NOT NULL,
+                event_sequence BIGINT NOT NULL
+                    CHECK (event_sequence > 0),
 
+                merchant_name VARCHAR(100) NOT NULL,
+                category VARCHAR(50) NULL,
+                email VARCHAR(100) NOT NULL,
+                phone_number VARCHAR(20) NOT NULL,
+                city VARCHAR(50) NULL,
+                state VARCHAR(50) NULL,
+                account_number VARCHAR(20) NOT NULL,
+                merchant_status VARCHAR(20) NOT NULL,
+                created_at DATETIME2 NOT NULL,
+
+                recorded_at DATETIME2(7) NOT NULL
+                    DEFAULT SYSUTCDATETIME(),
+                processed_at DATETIME2(7) NULL,
+
+                CONSTRAINT UQ_MerchantChangeEvents_Merchant_Sequence
+                    UNIQUE (merchant_id, event_sequence),
+
+                CONSTRAINT FK_MerchantChangeEvents_Merchant
+                    FOREIGN KEY (merchant_id)
+                    REFERENCES dbo.Merchants(merchant_id)
+            );
+        END
+    """))
+    logger.info(
+        "MerchantChangeEvents table checked/created successfully"
+    )
 logger.info(
     "Production database table setup completed successfully. "
-    "Customers, merchants, transactions tables and CustomerChangeEvents checked/created."
+    "Customers, merchants, transactions tables, CustomerChangeEvents and MerchantChangeEvents checked/created."
 )
 
 

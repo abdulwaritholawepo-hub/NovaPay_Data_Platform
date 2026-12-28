@@ -2,7 +2,6 @@ from datetime import datetime, date
 
 MERCHANT_COLUMN_ORDER = [
     "merchant_id",
-    "merchant_code",
     "merchant_name",
     "category",
     "segment",
@@ -177,8 +176,6 @@ def cleaning_key_value(key, value):
     return value
 
 
-def generate_merchant_code(merchant_id):
-    return f"MER{merchant_id:06d}"
 
 
 def transform_email(email, seen_emails):
