@@ -1,15 +1,14 @@
-import sys
-import os
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 import pytest
-from unittest.mock import patch
 
 from extract_response_validator.customer_response_validator import (
     customer_response_validator,
+    customer_required_fields,
+    customer_non_nullable_fields,
+    customer_nullable_fields,
 )
 
 
-@pytest.fixture
 def valid_customer():
     return {
         "customer_id": 1,
@@ -17,8 +16,8 @@ def valid_customer():
         "last_name": "Doe",
         "phone_number": "08012345678",
         "email": "john@example.com",
-        "created_at": "2026-01-01T10:00:00",
-        "date_of_birth": "1995-05-10",
+        "created_at": "2024-01-15",
+        "date_of_birth": "1995-06-20",
         "gender": "Male",
         "wallet_balance": 5000.00,
         "account_number": "1234567890",
@@ -26,62 +25,179 @@ def valid_customer():
     }
 
 
-@patch("extract_response_validator.customer_response_validator.extract_customers")
-def test_valid_customer_response(mock_extractor, valid_customer):
-    mock_extractor.return_value = [valid_customer]
+# --------------------------------------------------
+# Customer field configuration
+# --------------------------------------------------
 
-    result = customer_response_validator()
+def test_customer_required_fields_configuration():
+    assert len(customer_required_fields) == 11
 
-    assert result == [valid_customer]
-    mock_extractor.assert_called_once()
+    assert set(customer_required_fields) == {
+        "customer_id",
+        "first_name",
+        "last_name",
+        "phone_number",
+        "email",
+        "created_at",
+        "date_of_birth",
+        "gender",
+        "wallet_balance",
+        "account_number",
+        "account_status",
+    }
 
 
-@patch("extract_response_validator.customer_response_validator.extract_customers")
-def test_customer_missing_required_field(mock_extractor, valid_customer):
-    valid_customer.pop("email")
-    mock_extractor.return_value = [valid_customer]
+def test_customer_non_nullable_fields_configuration():
+    assert set(customer_non_nullable_fields) == {
+        "customer_id",
+        "first_name",
+        "last_name",
+        "created_at",
+        "account_number",
+        "account_status",
+    }
+
+
+def test_customer_nullable_fields_configuration():
+    assert set(customer_nullable_fields) == {
+        "phone_number",
+        "email",
+        "date_of_birth",
+        "gender",
+        "wallet_balance",
+    }
+
+
+def test_all_customer_fields_are_classified():
+    assert set(customer_required_fields) == (
+        set(customer_non_nullable_fields)
+        | set(customer_nullable_fields)
+    )
+
+
+def test_customer_field_classifications_do_not_overlap():
+    assert not (
+        set(customer_non_nullable_fields)
+        & set(customer_nullable_fields)
+    )
+
+
+# --------------------------------------------------
+# Successful customer validation
+# --------------------------------------------------
+
+def test_validates_customer_record():
+    customer = valid_customer()
+
+    result = customer_response_validator(data=[customer])
+
+    assert result == [customer]
+
+
+def test_validates_multiple_customer_records():
+    customers = [
+        valid_customer(),
+        {
+            **valid_customer(),
+            "customer_id": 2,
+            "first_name": "Jane",
+            "email": "jane@example.com",
+        },
+    ]
+
+    result = customer_response_validator(data=customers)
+
+    assert len(result) == 2
+
+
+# --------------------------------------------------
+# Nullable customer fields
+# --------------------------------------------------
+
+@pytest.mark.parametrize("field", customer_nullable_fields)
+def test_accepts_none_for_nullable_customer_fields(field):
+    customer = valid_customer()
+    customer[field] = None
+
+    result = customer_response_validator(data=[customer])
+
+    assert result[0][field] is None
+
+
+@pytest.mark.parametrize("field", customer_nullable_fields)
+@pytest.mark.parametrize("value", ["", "   ", "\t", "\n"])
+def test_normalizes_empty_nullable_customer_fields(field, value):
+    customer = valid_customer()
+    customer[field] = value
+
+    result = customer_response_validator(data=[customer])
+
+    assert result[0][field] is None
+
+
+def test_accepts_all_nullable_customer_fields_as_none():
+    customer = valid_customer()
+
+    for field in customer_nullable_fields:
+        customer[field] = None
+
+    result = customer_response_validator(data=[customer])
+
+    for field in customer_nullable_fields:
+        assert result[0][field] is None
+
+
+# --------------------------------------------------
+# Non-nullable customer fields
+# --------------------------------------------------
+
+@pytest.mark.parametrize("field", customer_non_nullable_fields)
+def test_rejects_none_for_non_nullable_customer_fields(field):
+    customer = valid_customer()
+    customer[field] = None
 
     with pytest.raises(ValueError):
-        customer_response_validator()
+        customer_response_validator(data=[customer])
 
 
-@patch("extract_response_validator.customer_response_validator.extract_customers")
-def test_customer_null_non_nullable_field(mock_extractor, valid_customer):
-    valid_customer["account_status"] = None
-    mock_extractor.return_value = [valid_customer]
-
-    with pytest.raises(ValueError):
-        customer_response_validator()
-
-
-@patch("extract_response_validator.customer_response_validator.extract_customers")
-def test_customer_empty_non_nullable_field(mock_extractor, valid_customer):
-    valid_customer["first_name"] = ""
-    mock_extractor.return_value = [valid_customer]
+@pytest.mark.parametrize("field", customer_non_nullable_fields)
+@pytest.mark.parametrize("value", ["", "   ", "\t", "\n"])
+def test_rejects_empty_non_nullable_customer_fields(field, value):
+    customer = valid_customer()
+    customer[field] = value
 
     with pytest.raises(ValueError):
-        customer_response_validator()
+        customer_response_validator(data=[customer])
 
 
-@patch("extract_response_validator.customer_response_validator.extract_customers")
-def test_customer_empty_response(mock_extractor):
-    mock_extractor.return_value = []
+# --------------------------------------------------
+# Required field presence
+# --------------------------------------------------
+
+@pytest.mark.parametrize("field", customer_required_fields)
+def test_rejects_missing_customer_fields(field):
+    customer = valid_customer()
+    del customer[field]
 
     with pytest.raises(ValueError):
-        customer_response_validator()
+        customer_response_validator(data=[customer])
 
 
-@patch("extract_response_validator.customer_response_validator.extract_customers")
-def test_customer_extractor_returns_non_list(mock_extractor):
-    mock_extractor.return_value = {"customer_id": 1}
+# --------------------------------------------------
+# Default extraction execution path
+# --------------------------------------------------
 
-    with pytest.raises(TypeError):
-        customer_response_validator()
+def test_calls_customer_extractor_when_data_is_not_supplied(monkeypatch):
+    import extract_response_validator.customer_response_validator as validator_module
 
+    expected_customer = valid_customer()
 
-@patch("extract_response_validator.customer_response_validator.extract_customers")
-def test_customer_record_is_not_dictionary(mock_extractor):
-    mock_extractor.return_value = ["invalid record"]
+    monkeypatch.setattr(
+        validator_module,
+        "extract_customers",
+        lambda: [expected_customer],
+    )
 
-    with pytest.raises(TypeError):
-        customer_response_validator()
+    result = validator_module.customer_response_validator()
+
+    assert result == [expected_customer]

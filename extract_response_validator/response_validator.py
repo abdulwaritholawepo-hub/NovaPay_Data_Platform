@@ -68,20 +68,17 @@ def validate_extracts(extracts, domain, required_fields, non_nullable_fields, nu
         
         for key, value in extract.items():
           if key in nullable_fields:
-            if value == "":
-              logger.error(f"{domain} %s has an empty value for field '%s'",
-                            extract.get(f"{domain}_id"),
-                            key)
-              raise ValueError(
-                    f"{domain} {extract.get(f'{domain}_id')} has an empty value for field '{key}'"
-                )
             if value is None:
-                pass
+                continue
+
+            if isinstance(value, str) and not value.strip():
+                extract[key] = None
             
 
           if key in non_nullable_fields:
               
-            if value == "":
+            if isinstance(value, str) and not value.strip():
+                
               logger.error(f"{domain} %s has an empty value for field '%s'",
                               extract.get(f"{domain}_id"),
                               key)
