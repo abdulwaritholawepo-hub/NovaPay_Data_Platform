@@ -25,14 +25,14 @@ merchants_required_fields = [
 merchants_non_nullable_fields = [
     "merchant_id",
     "merchant_name",
-    "email",
-    "phone_number",
     "account_number",
     "merchant_status",
     "created_at",
 ]
 
 merchants_nullable_fields = [
+    "email",
+    "phone_number",
     "category",
     "city",
     "state",
