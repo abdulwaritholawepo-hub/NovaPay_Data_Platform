@@ -24,20 +24,18 @@ merchants_required_fields = [
 
 merchants_non_nullable_fields = [
     "merchant_id",
-    "merchant_name",
     "account_number",
+]
+merchants_nullable_fields = [
+    "merchant_name",
+    "category",
+    "email",
+    "phone_number",
+    "city",
+    "state",
     "merchant_status",
     "created_at",
 ]
-
-merchants_nullable_fields = [
-    "email",
-    "phone_number",
-    "category",
-    "city",
-    "state",
-]
-
 
 def merchants_response_validator(data=None):
     if data is None:

@@ -1,8 +1,3 @@
-
-from datetime import datetime, date, timedelta
-
-import pytest
-
 from transform.merchant_transformer_helper import (
     cleaning_key_value,
     transform_email,
@@ -14,13 +9,11 @@ from transform.merchant_transformer_helper import (
     CATEGORY_MAPPING,
     CANONICAL_STATUSES,
     INVALID_MERCHANT_ID,
-    INVALID_MERCHANT_NAME,
     INVALID_ACCOUNT_NUMBER,
-    INVALID_MERCHANT_STATUS,
-    INVALID_CREATED_AT,
     MISSING_VALUES
 )
-
+import pytest
+from datetime import datetime, date, timedelta
 
 # ---------------------------------------------------------
 # cleaning_key_value: merchant ID
@@ -35,7 +28,7 @@ from transform.merchant_transformer_helper import (
         (-1, INVALID_MERCHANT_ID),
         (True, INVALID_MERCHANT_ID),
         ("100", INVALID_MERCHANT_ID),
-        (None, None),
+        (None, None)
     ]
 )
 def test_cleaning_merchant_id(value, expected):
@@ -52,14 +45,22 @@ def test_cleaning_merchant_name():
     ) == "NovaPay Merchant"
 
 
-def test_invalid_merchant_name_type():
+@pytest.mark.parametrize(
+    "value",
+    [
+        123,
+        "",
+        " ",
+        "null",
+        "None",
+        "N/A",
+        None
+    ]
+)
+def test_invalid_or_missing_merchant_name_returns_none(value):
     assert cleaning_key_value(
-        "merchant_name", 123
-    ) == INVALID_MERCHANT_NAME
-
-
-def test_missing_merchant_name():
-    assert cleaning_key_value("merchant_name", None) is None
+        "merchant_name", value
+    ) is None
 
 
 # ---------------------------------------------------------
@@ -72,11 +73,14 @@ def test_missing_merchant_name():
 )
 def test_missing_optional_values_return_none(value):
     for key in (
+        "merchant_name",
         "category",
         "email",
         "phone_number",
         "city",
-        "state"
+        "state",
+        "merchant_status",
+        "created_at"
     ):
         assert cleaning_key_value(key, value) is None
 
@@ -107,6 +111,11 @@ def test_cleaning_category(value, expected):
 def test_category_segment_mapping_is_preserved():
     for category, segment in CATEGORY_SEGMENT.items():
         assert transform_segment(category) == segment
+
+
+def test_category_mapping_is_preserved():
+    assert CATEGORY_MAPPING["supermarket"] == "Supermarket"
+    assert CATEGORY_MAPPING["ecommerce"] == "E-commerce"
 
 
 def test_transform_segment_with_missing_category():
@@ -271,9 +280,9 @@ def test_cleaning_account_number(value, expected):
         ("active", "Active"),
         ("INACTIVE", "Inactive"),
         ("suspended", "Suspended"),
-        ("Unknown", INVALID_MERCHANT_STATUS),
-        ("Pending", INVALID_MERCHANT_STATUS),
-        (123, INVALID_MERCHANT_STATUS),
+        ("Unknown", None),
+        ("Pending", None),
+        (123, None),
         (None, None)
     ]
 )
@@ -325,14 +334,14 @@ def test_cleaning_created_at_from_datetime():
         "invalid-date",
         "2024-13-15T10:30:00",
         "2024-01-15",
-        123,
+        123
     ]
 )
-def test_invalid_created_at(value):
+def test_invalid_created_at_returns_none(value):
     assert cleaning_key_value(
         "created_at",
         value
-    ) == INVALID_CREATED_AT
+    ) is None
 
 
 def test_missing_created_at():
@@ -408,6 +417,7 @@ def test_transform_merchant_tenure_future_created_at():
     )
 
     assert transform_merchant_tenure(created_at) == (
-        -10,
-        "New"
+        None,
+        None
     )
+

@@ -63,28 +63,28 @@ with engine.begin() as conn:
         text("""
         IF OBJECT_ID('gold.dim_merchant','U') IS NULL
 BEGIN
-    CREATE TABLE gold.dim_merchant(
-	    merchant_key INT IDENTITY (1,1) PRIMARY KEY NOT NULL,
-	    merchant_id INT NOT NULL,
+        CREATE TABLE gold.dim_merchant(
+        merchant_key INT IDENTITY (1,1) PRIMARY KEY NOT NULL,
+        merchant_id INT NOT NULL,
         account_number VARCHAR(20) NOT NULL,
-	    merchant_name VARCHAR (150) NOT NULL,
-	    category VARCHAR(100) NULL,
-	    segment VARCHAR(100) NULL,
-	    email VARCHAR(255) NULL,
+        merchant_name VARCHAR(150) NULL,
+        category VARCHAR(100) NULL,
+        segment VARCHAR(100) NULL,
+        email VARCHAR(255) NULL,
         email_domain VARCHAR(100) NULL,
-	    duplicate_email VARCHAR(20) NULL,
+        duplicate_email VARCHAR(20) NULL,
         phone_number VARCHAR(20) NULL,
         city VARCHAR(100) NULL,
         state VARCHAR(100) NULL,
         location VARCHAR(200) NULL,
         merchant_status VARCHAR(30) NULL,
         is_active BIT NULL,
-        created_at DATETIME2 NOT NULL,
+        created_at DATETIME2 NULL,
         merchant_tenure_days INT NULL,
         tenure_category VARCHAR(50) NULL,
-        valid_from DATETIME2 NOT NULL,
+        valid_from DATETIME2 NULL,
         valid_to DATETIME2 NULL,
-        is_current BIT NOT NULL
+        is_current BIT NULL
     )
 END
         """))

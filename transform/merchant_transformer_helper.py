@@ -1,4 +1,3 @@
-
 from datetime import datetime, date
 
 
@@ -61,15 +60,7 @@ IS_ACTIVE_MAPPING = {
 
 
 INVALID_MERCHANT_ID = "Invalid merchant ID"
-INVALID_MERCHANT_NAME = "Invalid merchant name"
-INVALID_MERCHANT_CATEGORY = "Invalid merchant category"
-INVALID_MERCHANT_EMAIL = "Invalid email"
-INVALID_PHONE_NUMBER = "Invalid phone number"
-INVALID_MERCHANT_CITY = "Invalid city"
-INVALID_MERCHANT_STATE = "Invalid state"
 INVALID_ACCOUNT_NUMBER = "Invalid account number"
-INVALID_MERCHANT_STATUS = "Invalid merchant status"
-INVALID_CREATED_AT = "Invalid created at"
 
 
 MISSING_VALUES = {
@@ -83,6 +74,7 @@ def cleaning_key_value(key, value):
         return None
 
     if isinstance(value, str):
+
         value = " ".join(value.split())
 
         if value.lower() in {
@@ -107,9 +99,9 @@ def cleaning_key_value(key, value):
     if key == "merchant_name":
 
         if not isinstance(value, str):
-            return INVALID_MERCHANT_NAME
+            return None
 
-        return value
+        return value if value else None
 
     if key == "category":
 
@@ -134,6 +126,9 @@ def cleaning_key_value(key, value):
             return None
 
         if "." not in domain:
+            return None
+
+        if domain.startswith(".") or domain.endswith("."):
             return None
 
         return value
@@ -208,12 +203,12 @@ def cleaning_key_value(key, value):
     if key == "merchant_status":
 
         if not isinstance(value, str):
-            return INVALID_MERCHANT_STATUS
+            return None
 
         value = value.capitalize()
 
         if value not in CANONICAL_STATUSES:
-            return INVALID_MERCHANT_STATUS
+            return None
 
         return value
 
@@ -223,7 +218,7 @@ def cleaning_key_value(key, value):
             return value
 
         if not isinstance(value, str):
-            return INVALID_CREATED_AT
+            return None
 
         try:
             return datetime.strptime(
@@ -232,7 +227,7 @@ def cleaning_key_value(key, value):
             )
 
         except ValueError:
-            return INVALID_CREATED_AT
+            return None
 
     return value
 
@@ -286,6 +281,10 @@ def transform_merchant_tenure(created_at):
     merchant_tenure_days = (
         date.today() - created_at.date()
     ).days
+
+    # A future creation date produces unavailable tenure.
+    if merchant_tenure_days < 0:
+        return None, None
 
     if merchant_tenure_days < 365:
         tenure_category = "New"

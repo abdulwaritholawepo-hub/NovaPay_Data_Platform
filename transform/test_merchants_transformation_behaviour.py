@@ -1,7 +1,8 @@
-from transform.merchants_transformation import transform_merchants
-import pytest
-from datetime import datetime
 import logging
+from datetime import datetime
+import pytest
+from transform.merchants_transformation import transform_merchants
+
 
 @pytest.fixture
 def valid_merchant():
@@ -128,17 +129,29 @@ def test_optional_field_quality_issues_are_logged(
         "state": None
     })
 
-    with caplog.at_level(logging.INFO):
+    with caplog.at_level(
+        logging.WARNING,
+        logger="transform.merchants_transformation"
+    ):
 
         result = transform_merchants([valid_merchant])
 
     assert len(result) == 1
 
-    assert "'category': 1" in caplog.text
-    assert "'email': 1" in caplog.text
-    assert "'phone_number': 1" in caplog.text
-    assert "'city': 1" in caplog.text
-    assert "'state': 1" in caplog.text
+    expected_logged_fields = [
+        "category",
+        "segment",
+        "email",
+        "email_domain",
+        "duplicate_email",
+        "phone_number",
+        "city",
+        "state",
+        "location"
+    ]
+
+    for field in expected_logged_fields:
+        assert f"field={field}" in caplog.text
 
 
 def test_duplicate_email_is_retained_and_flagged(
@@ -210,17 +223,18 @@ def test_duplicate_account_number_is_skipped(
     assert result[0]["merchant_id"] == 1
 
 
+# ---------------------------------------------------------
+# Non-nullable Gold fields
+# ---------------------------------------------------------
+
 @pytest.mark.parametrize(
     "field,value",
     [
         ("merchant_id", None),
-        ("merchant_name", None),
-        ("account_number", None),
-        ("merchant_status", None),
-        ("created_at", None)
+        ("account_number", None)
     ]
 )
-def test_missing_essential_fields_are_rejected(
+def test_missing_non_nullable_fields_are_rejected(
     valid_merchant,
     mock_validator,
     field,
@@ -228,6 +242,18 @@ def test_missing_essential_fields_are_rejected(
 ):
 
     valid_merchant[field] = value
+
+    result = transform_merchants([valid_merchant])
+
+    assert result == []
+
+
+def test_invalid_merchant_id_is_rejected(
+    valid_merchant,
+    mock_validator
+):
+
+    valid_merchant["merchant_id"] = -1
 
     result = transform_merchants([valid_merchant])
 
@@ -246,7 +272,51 @@ def test_invalid_essential_account_number_is_rejected(
     assert result == []
 
 
-def test_invalid_essential_merchant_status_is_rejected(
+# ---------------------------------------------------------
+# Nullable Gold fields
+# ---------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "field,expected_fields",
+    [
+        (
+            "merchant_name",
+            ["merchant_name"]
+        ),
+        (
+            "merchant_status",
+            ["merchant_status", "is_active"]
+        ),
+        (
+            "created_at",
+            [
+                "created_at",
+                "merchant_tenure_days",
+                "tenure_category"
+            ]
+        )
+    ]
+)
+def test_missing_nullable_fields_do_not_reject_merchant(
+    valid_merchant,
+    mock_validator,
+    field,
+    expected_fields
+):
+
+    valid_merchant[field] = None
+
+    result = transform_merchants([valid_merchant])
+
+    assert len(result) == 1
+
+    merchant = result[0]
+
+    for output_field in expected_fields:
+        assert merchant[output_field] is None
+
+
+def test_invalid_merchant_status_does_not_reject_merchant(
     valid_merchant,
     mock_validator
 ):
@@ -255,10 +325,15 @@ def test_invalid_essential_merchant_status_is_rejected(
 
     result = transform_merchants([valid_merchant])
 
-    assert result == []
+    assert len(result) == 1
+
+    merchant = result[0]
+
+    assert merchant["merchant_status"] is None
+    assert merchant["is_active"] is None
 
 
-def test_invalid_created_at_is_rejected(
+def test_invalid_created_at_does_not_reject_merchant(
     valid_merchant,
     mock_validator
 ):
@@ -267,7 +342,13 @@ def test_invalid_created_at_is_rejected(
 
     result = transform_merchants([valid_merchant])
 
-    assert result == []
+    assert len(result) == 1
+
+    merchant = result[0]
+
+    assert merchant["created_at"] is None
+    assert merchant["merchant_tenure_days"] is None
+    assert merchant["tenure_category"] is None
 
 
 def test_inactive_merchant_is_transformed_correctly(
@@ -310,4 +391,6 @@ def test_output_uses_merchant_column_order(
     result = transform_merchants([valid_merchant])
 
     assert list(result[0].keys()) == MERCHANT_COLUMN_ORDER
+
+
 
