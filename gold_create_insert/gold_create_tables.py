@@ -262,3 +262,76 @@ with engine.begin() as conn:
                 )
                 END
           """))
+
+
+with engine.begin() as conn:
+    conn.execute(
+        text("""
+            IF OBJECT_ID('gold.merchant_baseline_run', 'U') IS NULL
+            BEGIN
+                CREATE TABLE gold.merchant_baseline_run(
+                    baseline_run_id UNIQUEIDENTIFIER PRIMARY KEY,
+                    status VARCHAR(20) NOT NULL
+                        CHECK(status IN ('IN_PROGRESS', 'COMPLETED', 'FAILED')),
+                    started_at DATETIME2 NOT NULL,
+                    completed_at DATETIME2 NULL,
+                    failed_at DATETIME2 NULL,
+                    failure_reason VARCHAR(2000) NULL,
+                    expected_merchant_count INT NULL
+                        CHECK(expected_merchant_count >= 0),
+                    loaded_merchant_count INT
+                        CHECK(loaded_merchant_count >= 0)
+                )
+            END
+        """)
+    )
+
+
+with engine.begin() as conn:
+    conn.execute(
+        text("""
+            IF OBJECT_ID('gold.merchant_baseline_control', 'U') IS NULL
+            BEGIN
+                CREATE TABLE gold.merchant_baseline_control
+                (
+                    control_id TINYINT NOT NULL
+                        CONSTRAINT PK_merchant_baseline_control PRIMARY KEY,
+
+                    active_baseline_run_id UNIQUEIDENTIFIER NOT NULL,
+
+                    updated_at DATETIME2 NOT NULL,
+
+                    CONSTRAINT FK_merchant_baseline_control_run
+                        FOREIGN KEY (active_baseline_run_id)
+                        REFERENCES gold.merchant_baseline_run(baseline_run_id),
+
+                    CONSTRAINT CK_merchant_baseline_control_single_row
+                        CHECK (control_id = 1)
+                )
+            END
+        """)
+    )
+
+
+with engine.begin() as conn:
+    conn.execute(
+        text("""
+            IF OBJECT_ID('gold.merchant_baseline_checkpoint', 'U') IS NULL
+            BEGIN
+                CREATE TABLE gold.merchant_baseline_checkpoint(
+                    baseline_run_id UNIQUEIDENTIFIER NOT NULL
+                        REFERENCES gold.merchant_baseline_run(baseline_run_id),
+
+                    merchant_id INT NOT NULL,
+
+                    baseline_event_sequence BIGINT NOT NULL
+                        CHECK(baseline_event_sequence >= 0),
+
+                    captured_at DATETIME2 NOT NULL,
+
+                    CONSTRAINT PK_merchant_baseline_checkpoint
+                        PRIMARY KEY (baseline_run_id, merchant_id)
+                )
+            END
+        """)
+    )

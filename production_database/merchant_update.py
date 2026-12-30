@@ -37,8 +37,8 @@ def update_merchant(
         None: No merchant fields were changed.
 
     Raises:
-        ValueError: If the merchant does not exist, no initial event
-                    sequence exists, or the update fails.
+        ValueError: If the merchant does not exist, no active baseline
+            checkpoint exists, or the update fails.
     """
 
     merchant_record = conn.execute(
@@ -90,6 +90,30 @@ def update_merchant(
     if not changed_fields:
         return None
 
+    baseline_event_sequence = conn.execute(
+        text("""
+            SELECT
+                checkpoint.baseline_event_sequence
+            FROM gold.merchant_baseline_control AS control
+            INNER JOIN gold.merchant_baseline_checkpoint AS checkpoint
+                WITH (UPDLOCK, HOLDLOCK)
+                ON checkpoint.baseline_run_id =
+                   control.active_baseline_run_id
+            WHERE
+                control.control_id = 1
+                AND checkpoint.merchant_id = :merchant_id
+        """),
+        {
+            "merchant_id": merchant_id
+        }
+    ).scalar_one_or_none()
+
+    if baseline_event_sequence is None:
+        raise ValueError(
+            f"No active baseline checkpoint found for "
+            f"merchant ID {merchant_id}"
+        )
+
     max_event_sequence = conn.execute(
         text("""
             SELECT MAX(event_sequence)
@@ -101,12 +125,15 @@ def update_merchant(
         }
     ).scalar_one()
 
-    if max_event_sequence is None:
-        raise ValueError(
-            f"No existing event sequence found for merchant ID {merchant_id}"
-        )
+    latest_event_sequence = max(
+        baseline_event_sequence,
+        max_event_sequence
+        if max_event_sequence is not None
+        else baseline_event_sequence
+    )
 
-    next_event_sequence = max_event_sequence + 1
+    next_event_sequence = latest_event_sequence + 1
+
 
     update_params = {
         **changed_fields,

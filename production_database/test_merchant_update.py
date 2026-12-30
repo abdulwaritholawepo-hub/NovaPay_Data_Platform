@@ -1,3 +1,4 @@
+
 from production_database.merchant_update import update_merchant
 from production_database.production_DB_connection import (
     production_database_engine_connection
@@ -31,19 +32,18 @@ def merchant_id(engine):
 
         merchant_id = conn.execute(text("""
             SELECT TOP (1)
-                merchant_id
-            FROM dbo.Merchants
-            WHERE EXISTS (
-                SELECT 1
-                FROM dbo.MerchantChangeEvents AS events
-                WHERE events.merchant_id = dbo.Merchants.merchant_id
-            )
-            ORDER BY merchant_id
+                bc.merchant_id
+            FROM gold.merchant_baseline_control AS control
+            INNER JOIN gold.merchant_baseline_checkpoint AS bc
+                ON bc.baseline_run_id =
+                   control.active_baseline_run_id
+            WHERE control.control_id = 1
+            ORDER BY bc.merchant_id
         """)).scalar_one_or_none()
 
     if merchant_id is None:
         pytest.skip(
-            "No merchant with existing event history was found."
+            "No merchant with an active baseline checkpoint was found."
         )
 
     return merchant_id
@@ -92,6 +92,23 @@ def get_max_event_sequence(conn, merchant_id):
     }).scalar_one()
 
 
+def get_baseline_event_sequence(conn, merchant_id):
+
+    return conn.execute(text("""
+        SELECT
+            bc.baseline_event_sequence
+        FROM gold.merchant_baseline_control AS control
+        INNER JOIN gold.merchant_baseline_checkpoint AS bc
+            ON bc.baseline_run_id =
+               control.active_baseline_run_id
+        WHERE
+            control.control_id = 1
+            AND bc.merchant_id = :merchant_id
+    """), {
+        "merchant_id": merchant_id
+    }).scalar_one_or_none()
+
+
 def test_successful_merchant_update_captures_complete_snapshot(
     engine,
     merchant_id
@@ -108,14 +125,26 @@ def test_successful_merchant_update_captures_complete_snapshot(
 
             assert merchant_before is not None
 
+            baseline_sequence = get_baseline_event_sequence(
+                conn,
+                merchant_id
+            )
+
+            assert baseline_sequence is not None
+
             previous_sequence = get_max_event_sequence(
                 conn,
                 merchant_id
             )
 
-            assert previous_sequence is not None
+            latest_sequence = max(
+                baseline_sequence,
+                previous_sequence
+                if previous_sequence is not None
+                else baseline_sequence
+            )
 
-            expected_sequence = previous_sequence + 1
+            expected_sequence = latest_sequence + 1
 
             new_email = (
                 f"merchant_{uuid.uuid4().hex[:12]}@test.com"
@@ -304,7 +333,7 @@ def test_mixed_none_and_new_values(
     engine,
     merchant_id
 ):
-    """Test that only supplied changed fields are updated."""
+    """Test that only supplied changed fields are updated and captured."""
 
     with engine.connect() as conn:
 
@@ -354,6 +383,32 @@ def test_mixed_none_and_new_values(
                     merchant_after[field]
                     == merchant_before[field]
                 ), f"{field} should remain unchanged"
+
+            event_record = conn.execute(text("""
+                SELECT
+                    category,
+                    city,
+                    merchant_name,
+                    email,
+                    phone_number,
+                    state,
+                    account_number,
+                    merchant_status,
+                    created_at
+                FROM dbo.MerchantChangeEvents
+                WHERE event_id = :event_id
+            """), {
+                "event_id": event_metadata["event_id"]
+            }).mappings().one()
+
+            assert event_record["category"] == "Telecom"
+            assert event_record["city"] == "Ibadan"
+
+            for field in unchanged_fields:
+
+                assert (
+                    event_record[field] == merchant_before[field]
+                ), f"Event snapshot should preserve {field}"
 
             assert (
                 get_event_count(conn, merchant_id)
@@ -464,4 +519,3 @@ def test_merchant_update_and_event_insert_roll_back_together(
         assert event_count_after == event_count_before
 
         assert rolled_back_event is None
-
