@@ -89,16 +89,7 @@ def update_customer(conn, customer_id, phone_number, wallet_balance, account_sta
             "event_type": "customer_update",
             "event_sequence": next_event_sequence,
             "effective_at": sysutcdatetime,
-            "first_name": customers_record_after_update.get("first_name"),
-            "last_name": customers_record_after_update.get("last_name"),
-            "gender": customers_record_after_update.get("gender"),
-            "date_of_birth": customers_record_after_update.get("date_of_birth"),
-            "phone_number": customers_record_after_update.get("phone_number"),
-            "email": customers_record_after_update.get("email"),
-            "account_number": customers_record_after_update.get("account_number"),
-            "wallet_balance": customers_record_after_update.get("wallet_balance"),
-            "account_status": customers_record_after_update.get("account_status"),
-            "created_at": customers_record_after_update.get("created_at"),
+            **customers_record_after_update,
             "recorded_at": sysutcdatetime
         }
         columns = ", ".join(event_columns)

@@ -1,20 +1,22 @@
-
 from sqlalchemy import text
-
 
 def update_merchant(
     conn,
     merchant_id,
-    category,
-    email,
-    phone_number,
-    city,
-    state,
-    merchant_status
+    category=None,
+    email=None,
+    phone_number=None,
+    city=None,
+    state=None,
+    merchant_status=None,
+    merchant_name=None,
 ):
     """
-    Update mutable merchant fields and capture the resulting snapshot
-    in MerchantChangeEvents within the caller-managed transaction.
+    Update supplied merchant fields and capture the resulting
+    merchant snapshot in MerchantChangeEvents.
+
+    Only supplied values that differ from the existing merchant
+    record are updated. Fields supplied as None remain unchanged.
 
     The caller is responsible for committing or rolling back
     the transaction.
@@ -22,20 +24,143 @@ def update_merchant(
     Args:
         conn: Active SQLAlchemy database connection.
         merchant_id: ID of the merchant to update.
-        category: Updated merchant category.
-        email: Updated merchant email.
-        phone_number: Updated merchant phone number.
-        city: Updated merchant city.
-        state: Updated merchant state.
-        merchant_status: Updated merchant status.
+        category: Optional updated merchant category.
+        email: Optional updated merchant email.
+        phone_number: Optional updated merchant phone number.
+        city: Optional updated merchant city.
+        state: Optional updated merchant state.
+        merchant_status: Optional updated merchant status.
+        merchant_name: Optional updated merchant name.
 
     Returns:
         dict: Metadata for the newly captured merchant update event.
         None: No merchant fields were changed.
-    
+
     Raises:
-        ValueError: If the merchant does not exist or the update fails.
+        ValueError: If the merchant does not exist, no initial event
+                    sequence exists, or the update fails.
     """
+
+    merchant_record = conn.execute(
+        text("""
+            SELECT
+                merchant_id,
+                merchant_name,
+                category,
+                email,
+                phone_number,
+                city,
+                state,
+                merchant_status,
+                account_number,
+                created_at
+            FROM dbo.Merchants WITH (UPDLOCK, HOLDLOCK)
+            WHERE merchant_id = :merchant_id
+        """),
+        {
+            "merchant_id": merchant_id
+        }
+    ).mappings().one_or_none()
+
+    if merchant_record is None:
+        raise ValueError(
+            f"Merchant with ID {merchant_id} does not exist"
+        )
+
+    supplied_fields = {
+        "merchant_name": merchant_name,
+        "category": category,
+        "email": email,
+        "phone_number": phone_number,
+        "city": city,
+        "state": state,
+        "merchant_status": merchant_status
+    }
+
+    changed_fields = {}
+
+    for field, supplied_value in supplied_fields.items():
+
+        if supplied_value is None:
+            continue
+
+        if supplied_value != merchant_record[field]:
+            changed_fields[field] = supplied_value
+
+    if not changed_fields:
+        return None
+
+    max_event_sequence = conn.execute(
+        text("""
+            SELECT MAX(event_sequence)
+            FROM dbo.MerchantChangeEvents
+            WHERE merchant_id = :merchant_id
+        """),
+        {
+            "merchant_id": merchant_id
+        }
+    ).scalar_one()
+
+    if max_event_sequence is None:
+        raise ValueError(
+            f"No existing event sequence found for merchant ID {merchant_id}"
+        )
+
+    next_event_sequence = max_event_sequence + 1
+
+    update_params = {
+        **changed_fields,
+        "merchant_id": merchant_id
+    }
+
+    field_list = [
+        f"{field} = :{field}"
+        for field in changed_fields
+    ]
+
+    update_query = text(f"""
+        UPDATE dbo.Merchants
+        SET {", ".join(field_list)}
+        WHERE merchant_id = :merchant_id
+    """)
+
+    updated_rows = conn.execute(
+        update_query,
+        update_params
+    ).rowcount
+
+    if updated_rows != 1:
+        raise ValueError(
+            f"Merchant update failed: expected to update 1 row for "
+            f"merchant_id {merchant_id}, but {updated_rows} rows were affected."
+        )
+
+    merchant_record_after_update = conn.execute(
+        text("""
+            SELECT
+                merchant_id,
+                merchant_name,
+                category,
+                email,
+                phone_number,
+                city,
+                state,
+                merchant_status,
+                account_number,
+                created_at
+            FROM dbo.Merchants
+            WHERE merchant_id = :merchant_id
+        """),
+        {
+            "merchant_id": merchant_id
+        }
+    ).mappings().one()
+
+    event_timestamp = conn.execute(
+        text("""
+            SELECT SYSUTCDATETIME()
+        """)
+    ).scalar_one()
 
     event_columns = [
         "merchant_id",
@@ -54,158 +179,43 @@ def update_merchant(
         "recorded_at"
     ]
 
-    merchant_record = conn.execute(text("""
-        SELECT
-            merchant_id,
-            merchant_name,
-            category,
-            email,
-            phone_number,
-            city,
-            state,
-            account_number,
-            merchant_status,
-            created_at
-        FROM dbo.Merchants WITH (UPDLOCK, HOLDLOCK)
-        WHERE merchant_id = :merchant_id
-    """), {
-        "merchant_id": merchant_id
-    }).mappings().one_or_none()
+    event_data = {
+        **merchant_record_after_update,
+        "event_type": "merchant_update",
+        "effective_at": event_timestamp,
+        "event_sequence": next_event_sequence,
+        "recorded_at": event_timestamp
+    }
 
-    if not merchant_record:
-        raise ValueError(
-            f"Merchant with ID {merchant_id} does not exist"
+    columns = ", ".join(event_columns)
+
+    parameters = ", ".join(
+        f":{column}"
+        for column in event_columns
+    )
+
+    insert_event_query = text(f"""
+        INSERT INTO dbo.MerchantChangeEvents (
+            {columns}
         )
-
-    changed_fields = {}
-
-    if category != merchant_record.get("category") and category is not None:
-        changed_fields["category"] = category
-
-    if email != merchant_record.get("email") and email is not None:
-        changed_fields["email"] = email
-
-    if phone_number != merchant_record.get("phone_number") and phone_number is not None:
-        changed_fields["phone_number"] = phone_number
-
-    if city != merchant_record.get("city") and city is not None:
-        changed_fields["city"] = city
-
-    if state != merchant_record.get("state") and state is not None:
-        changed_fields["state"] = state
-
-    if merchant_status != merchant_record.get("merchant_status") and merchant_status is not None:
-        changed_fields["merchant_status"] = merchant_status
-
-    has_changes = bool(changed_fields)
-
-    if has_changes:
-
-        max_event_sequence = conn.execute(text("""
-            SELECT MAX(event_sequence)
-            FROM dbo.MerchantChangeEvents
-            WHERE merchant_id = :merchant_id
-        """), {
-            "merchant_id": merchant_id
-        }).scalar()
-
-        if max_event_sequence is None:
-            raise ValueError(
-                f"No existing event sequence found for merchant ID {merchant_id}"
-            )
-
-        next_event_sequence = max_event_sequence + 1
-
-        update_params = changed_fields.copy()
-        update_params["merchant_id"] = merchant_id
-
-        field_list = []
-
-        for field in changed_fields:
-            set_assignment = f"{field} = :{field}"
-            field_list.append(set_assignment)
-
-        update_query = text(f"""
-            UPDATE dbo.Merchants
-            SET {",".join(field_list)}
-            WHERE merchant_id = :merchant_id
-        """)
-
-        update_field = conn.execute(
-            update_query,
-            update_params
-        ).rowcount
-
-        if update_field != 1:
-            raise ValueError(
-                f"Merchant update failed: expected to update 1 row for "
-                f"merchant_id {merchant_id}, but {update_field} rows were affected."
-            )
-
-        merchant_record_after_update = conn.execute(text("""
-            SELECT
-                merchant_id,
-                merchant_name,
-                category,
-                email,
-                phone_number,
-                city,
-                state,
-                account_number,
-                merchant_status,
-                created_at
-            FROM dbo.Merchants
-            WHERE merchant_id = :merchant_id
-        """), {
-            "merchant_id": merchant_id
-        }).mappings().one()
-
-        sysutcdatetime = conn.execute(text("""
-            SELECT SYSUTCDATETIME()
-        """)).scalar()
-
-        event_data = {
-            "merchant_id": merchant_record_after_update.get("merchant_id"),
-            "event_type": "merchant_update",
-            "event_sequence": next_event_sequence,
-            "effective_at": sysutcdatetime,
-            "merchant_name": merchant_record_after_update.get("merchant_name"),
-            "category": merchant_record_after_update.get("category"),
-            "email": merchant_record_after_update.get("email"),
-            "phone_number": merchant_record_after_update.get("phone_number"),
-            "city": merchant_record_after_update.get("city"),
-            "state": merchant_record_after_update.get("state"),
-            "account_number": merchant_record_after_update.get("account_number"),
-            "merchant_status": merchant_record_after_update.get("merchant_status"),
-            "created_at": merchant_record_after_update.get("created_at"),
-            "recorded_at": sysutcdatetime
-        }
-
-        columns = ", ".join(event_columns)
-        parameters = ", ".join(
-            f":{column}" for column in event_columns
+        OUTPUT INSERTED.event_id
+        VALUES (
+            {parameters}
         )
+    """)
 
-        insert_event_data = text(f"""
-            INSERT INTO dbo.MerchantChangeEvents ({columns})
-            OUTPUT INSERTED.event_id
-            VALUES ({parameters})
-        """)
+    event_id = conn.execute(
+        insert_event_query,
+        event_data
+    ).scalar_one()
 
-        event_id = conn.execute(
-            insert_event_data,
-            event_data
-        ).scalar_one()
+    event_metadata = {
+        "merchant_id": merchant_record_after_update["merchant_id"],
+        "event_id": event_id,
+        "event_type": "merchant_update",
+        "event_sequence": next_event_sequence,
+        "effective_at": event_timestamp,
+        "recorded_at": event_timestamp
+    }
 
-        event_metadata = {
-            "merchant_id": merchant_record_after_update.get("merchant_id"),
-            "event_id": event_id,
-            "event_type": "merchant_update",
-            "event_sequence": next_event_sequence,
-            "effective_at": sysutcdatetime,
-            "recorded_at": sysutcdatetime
-        }
-
-        return event_metadata
-
-    return None
+    return event_metadata
