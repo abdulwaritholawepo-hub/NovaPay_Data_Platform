@@ -335,3 +335,25 @@ with engine.begin() as conn:
             END
         """)
     )
+
+with engine.begin() as conn:
+    conn.execute(
+        text("""
+        IF OBJECT_ID('gold.merchant_incremental_checkpoint', 'U') IS NULL
+        BEGIN
+                    CREATE TABLE gold.merchant_incremental_checkpoint (
+                        merchant_id INT NOT NULL,
+                        last_event_sequence BIGINT NOT NULL,
+                        updated_at DATETIME2 NOT NULL
+                            CONSTRAINT DF_merchant_incremental_checkpoint_updated_at
+                            DEFAULT SYSUTCDATETIME(),
+
+                        CONSTRAINT PK_merchant_incremental_checkpoint
+                            PRIMARY KEY (merchant_id),
+
+                        CONSTRAINT CK_merchant_incremental_checkpoint_sequence
+                            CHECK (last_event_sequence >= 0)
+                    );
+        END
+                """)
+    )

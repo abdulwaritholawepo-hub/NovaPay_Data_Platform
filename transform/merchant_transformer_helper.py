@@ -1,3 +1,4 @@
+
 from datetime import datetime, date
 
 
@@ -249,6 +250,40 @@ def transform_email(email, seen_emails):
     return email, domain, duplicate_email
 
 
+def transform_event_email(
+    email,
+    merchant_id,
+    seen_email_owners
+):
+    """
+    Transform email for incremental merchant events.
+
+    Tracks email ownership by merchant ID so that repeated
+    events belonging to the same merchant do not incorrectly
+    classify that merchant's email as a duplicate.
+    """
+
+    if email is None or not email:
+        return None, None, None
+
+    domain = email.split("@")[1]
+
+    if email not in seen_email_owners:
+
+        seen_email_owners[email] = merchant_id
+        duplicate_email = "Unique"
+
+    elif seen_email_owners[email] == merchant_id:
+
+        duplicate_email = "Unique"
+
+    else:
+
+        duplicate_email = "Duplicate"
+
+    return email, domain, duplicate_email
+
+
 def transform_segment(category):
 
     if category is None:
@@ -273,13 +308,35 @@ def transform_is_active(merchant_status):
     return IS_ACTIVE_MAPPING.get(merchant_status)
 
 
-def transform_merchant_tenure(created_at):
+def transform_merchant_tenure(
+    created_at,
+    reference_date=None
+):
+    """
+    Calculate merchant tenure.
+
+    Baseline processing:
+        Uses today's date when reference_date is omitted.
+
+    Incremental event processing:
+        Uses the event's effective_at as reference_date,
+        preserving historical tenure calculations.
+    """
 
     if created_at is None or not isinstance(created_at, datetime):
         return None, None
 
+    if reference_date is None:
+        reference_date = date.today()
+
+    elif isinstance(reference_date, datetime):
+        reference_date = reference_date.date()
+
+    elif not isinstance(reference_date, date):
+        return None, None
+
     merchant_tenure_days = (
-        date.today() - created_at.date()
+        reference_date - created_at.date()
     ).days
 
     # A future creation date produces unavailable tenure.

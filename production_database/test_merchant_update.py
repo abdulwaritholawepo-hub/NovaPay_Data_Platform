@@ -1,17 +1,18 @@
 
-from production_database.merchant_update import update_merchant
-from production_database.production_DB_connection import (
-    production_database_engine_connection
-)
-from sqlalchemy import text
-import pytest
-import uuid
 import os
 import sys
+import uuid
 
+import pytest
+from sqlalchemy import text
 
 sys.path.append(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+)
+
+from production_database.merchant_update import update_merchant
+from production_database.production_DB_connection import (
+    production_database_engine_connection
 )
 
 
@@ -27,24 +28,23 @@ def engine():
 
 @pytest.fixture
 def merchant_id(engine):
+    """
+    Select an existing Production merchant.
+
+    No Analytics baseline tables are queried here.
+    """
 
     with engine.connect() as conn:
 
         merchant_id = conn.execute(text("""
             SELECT TOP (1)
-                bc.merchant_id
-            FROM gold.merchant_baseline_control AS control
-            INNER JOIN gold.merchant_baseline_checkpoint AS bc
-                ON bc.baseline_run_id =
-                   control.active_baseline_run_id
-            WHERE control.control_id = 1
-            ORDER BY bc.merchant_id
+                merchant_id
+            FROM dbo.Merchants
+            ORDER BY merchant_id
         """)).scalar_one_or_none()
 
     if merchant_id is None:
-        pytest.skip(
-            "No merchant with an active baseline checkpoint was found."
-        )
+        pytest.skip("No merchant records exist in Production.")
 
     return merchant_id
 
@@ -92,21 +92,15 @@ def get_max_event_sequence(conn, merchant_id):
     }).scalar_one()
 
 
-def get_baseline_event_sequence(conn, merchant_id):
+def get_event(conn, event_id):
 
     return conn.execute(text("""
-        SELECT
-            bc.baseline_event_sequence
-        FROM gold.merchant_baseline_control AS control
-        INNER JOIN gold.merchant_baseline_checkpoint AS bc
-            ON bc.baseline_run_id =
-               control.active_baseline_run_id
-        WHERE
-            control.control_id = 1
-            AND bc.merchant_id = :merchant_id
+        SELECT *
+        FROM dbo.MerchantChangeEvents
+        WHERE event_id = :event_id
     """), {
-        "merchant_id": merchant_id
-    }).scalar_one_or_none()
+        "event_id": event_id
+    }).mappings().one_or_none()
 
 
 def test_successful_merchant_update_captures_complete_snapshot(
@@ -125,26 +119,16 @@ def test_successful_merchant_update_captures_complete_snapshot(
 
             assert merchant_before is not None
 
-            baseline_sequence = get_baseline_event_sequence(
-                conn,
-                merchant_id
-            )
-
-            assert baseline_sequence is not None
-
             previous_sequence = get_max_event_sequence(
                 conn,
                 merchant_id
             )
 
-            latest_sequence = max(
-                baseline_sequence,
-                previous_sequence
+            expected_sequence = (
+                previous_sequence + 1
                 if previous_sequence is not None
-                else baseline_sequence
+                else 1
             )
-
-            expected_sequence = latest_sequence + 1
 
             new_email = (
                 f"merchant_{uuid.uuid4().hex[:12]}@test.com"
@@ -171,7 +155,10 @@ def test_successful_merchant_update_captures_complete_snapshot(
             assert event_metadata["merchant_id"] == merchant_id
             assert event_metadata["event_id"] is not None
             assert event_metadata["event_type"] == "merchant_update"
-            assert event_metadata["event_sequence"] == expected_sequence
+            assert (
+                event_metadata["event_sequence"]
+                == expected_sequence
+            )
 
             assert event_metadata["effective_at"] is not None
 
@@ -196,13 +183,12 @@ def test_successful_merchant_update_captures_complete_snapshot(
                 == merchant_before["account_number"]
             )
 
-            event_record = conn.execute(text("""
-                SELECT *
-                FROM dbo.MerchantChangeEvents
-                WHERE event_id = :event_id
-            """), {
-                "event_id": event_metadata["event_id"]
-            }).mappings().one()
+            event_record = get_event(
+                conn,
+                event_metadata["event_id"]
+            )
+
+            assert event_record is not None
 
             snapshot_columns = [
                 "merchant_id",
@@ -234,6 +220,124 @@ def test_successful_merchant_update_captures_complete_snapshot(
             assert event_record["recorded_at"] is not None
 
         finally:
+
+            transaction.rollback()
+
+
+def test_first_update_without_event_history_starts_at_sequence_one(
+    engine
+):
+    """
+    Test that a baseline merchant without Production event history
+    receives event sequence 1 on its first update.
+    """
+
+    with engine.connect() as conn:
+
+        # The SELECT starts SQLAlchemy's transaction automatically.
+        # Reuse that transaction instead of calling conn.begin() again.
+
+        try:
+
+            merchant_id = conn.execute(text("""
+                SELECT TOP (1)
+                    m.merchant_id
+                FROM dbo.Merchants AS m
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM dbo.MerchantChangeEvents AS e
+                    WHERE e.merchant_id = m.merchant_id
+                )
+                ORDER BY m.merchant_id
+            """)).scalar_one_or_none()
+
+            if merchant_id is None:
+                pytest.skip(
+                    "No merchant without event history is available."
+                )
+
+            merchant_before = get_merchant(conn, merchant_id)
+
+            assert merchant_before is not None
+
+            assert (
+                get_max_event_sequence(conn, merchant_id)
+                is None
+            )
+
+            event_metadata = update_merchant(
+                conn=conn,
+                merchant_id=merchant_id,
+                category="First Event Test"
+            )
+
+            assert event_metadata is not None
+
+            assert event_metadata["event_sequence"] == 1
+
+            assert (
+                get_max_event_sequence(conn, merchant_id)
+                == 1
+            )
+
+            event_record = get_event(
+                conn,
+                event_metadata["event_id"]
+            )
+
+            assert event_record is not None
+            assert event_record["event_sequence"] == 1
+            assert event_record["category"] == "First Event Test"
+
+        finally:
+            conn.rollback()
+
+
+
+def test_existing_event_sequence_is_incremented(
+    engine,
+    merchant_id
+):
+    """
+    Test that an existing merchant event sequence is incremented.
+    """
+
+    with engine.connect() as conn:
+
+        transaction = conn.begin()
+
+        try:
+
+            previous_sequence = get_max_event_sequence(
+                conn,
+                merchant_id
+            )
+
+            if previous_sequence is None:
+                pytest.skip(
+                    "Selected merchant has no existing event history."
+                )
+
+            event_metadata = update_merchant(
+                conn=conn,
+                merchant_id=merchant_id,
+                category="Sequence Increment Test"
+            )
+
+            assert event_metadata is not None
+
+            assert (
+                event_metadata["event_sequence"]
+                == previous_sequence + 1
+            )
+
+            assert (
+                get_max_event_sequence(conn, merchant_id)
+                == previous_sequence + 1
+            )
+
+        finally:
+
             transaction.rollback()
 
 
@@ -282,6 +386,7 @@ def test_none_values_do_not_change_merchant_or_create_event(
             assert event_count_after == event_count_before
 
         finally:
+
             transaction.rollback()
 
 
@@ -318,14 +423,13 @@ def test_unchanged_values_do_not_create_event(
 
             assert event_metadata is None
 
-            event_count_after = get_event_count(
-                conn,
-                merchant_id
+            assert (
+                get_event_count(conn, merchant_id)
+                == event_count_before
             )
 
-            assert event_count_after == event_count_before
-
         finally:
+
             transaction.rollback()
 
 
@@ -333,7 +437,7 @@ def test_mixed_none_and_new_values(
     engine,
     merchant_id
 ):
-    """Test that only supplied changed fields are updated and captured."""
+    """Test that only changed supplied values are updated and captured."""
 
     with engine.connect() as conn:
 
@@ -384,22 +488,12 @@ def test_mixed_none_and_new_values(
                     == merchant_before[field]
                 ), f"{field} should remain unchanged"
 
-            event_record = conn.execute(text("""
-                SELECT
-                    category,
-                    city,
-                    merchant_name,
-                    email,
-                    phone_number,
-                    state,
-                    account_number,
-                    merchant_status,
-                    created_at
-                FROM dbo.MerchantChangeEvents
-                WHERE event_id = :event_id
-            """), {
-                "event_id": event_metadata["event_id"]
-            }).mappings().one()
+            event_record = get_event(
+                conn,
+                event_metadata["event_id"]
+            )
+
+            assert event_record is not None
 
             assert event_record["category"] == "Telecom"
             assert event_record["city"] == "Ibadan"
@@ -416,6 +510,7 @@ def test_mixed_none_and_new_values(
             )
 
         finally:
+
             transaction.rollback()
 
 
@@ -436,6 +531,7 @@ def test_missing_merchant_raises_value_error(engine):
                 )
 
         finally:
+
             transaction.rollback()
 
 
@@ -479,7 +575,9 @@ def test_merchant_update_and_event_insert_roll_back_together(
             assert merchant_during_transaction["category"] == "Transport"
             assert merchant_during_transaction["city"] == "Kano"
 
-            raise RuntimeError("Intentional merchant rollback test")
+            raise RuntimeError(
+                "Intentional merchant rollback test"
+            )
 
     except RuntimeError as error:
 

@@ -1,4 +1,6 @@
+
 from sqlalchemy import text
+
 
 def update_merchant(
     conn,
@@ -9,39 +11,47 @@ def update_merchant(
     city=None,
     state=None,
     merchant_status=None,
-    merchant_name=None,
+    merchant_name=None
 ):
     """
-    Update supplied merchant fields and capture the resulting
-    merchant snapshot in MerchantChangeEvents.
+    Update a merchant and capture its complete updated snapshot
+    in MerchantChangeEvents within the caller-managed transaction.
 
-    Only supplied values that differ from the existing merchant
-    record are updated. Fields supplied as None remain unchanged.
+    None values are treated as fields that should remain unchanged.
 
-    The caller is responsible for committing or rolling back
-    the transaction.
+    The merchant account number is deliberately excluded from
+    the updateable fields.
+
+    The merchant record is locked during the operation to prevent
+    concurrent updates from allocating duplicate event sequences.
+
+    The source update and event insertion are part of the same
+    caller-managed transaction.
 
     Args:
         conn: Active SQLAlchemy database connection.
         merchant_id: ID of the merchant to update.
-        category: Optional updated merchant category.
-        email: Optional updated merchant email.
-        phone_number: Optional updated merchant phone number.
-        city: Optional updated merchant city.
-        state: Optional updated merchant state.
-        merchant_status: Optional updated merchant status.
-        merchant_name: Optional updated merchant name.
+        category: Updated merchant category.
+        email: Updated merchant email.
+        phone_number: Updated merchant phone number.
+        city: Updated merchant city.
+        state: Updated merchant state.
+        merchant_status: Updated merchant status.
+        merchant_name: Updated merchant name.
 
     Returns:
-        dict: Metadata for the newly captured merchant update event.
-        None: No merchant fields were changed.
+        dict: Event metadata when an update is captured.
+        None: When no supplied values have changed.
 
     Raises:
-        ValueError: If the merchant does not exist, no active baseline
-            checkpoint exists, or the update fails.
+        ValueError: If the merchant does not exist.
     """
 
-    merchant_record = conn.execute(
+    # ---------------------------------------------------------
+    # 1. Retrieve and lock the existing merchant record.
+    # ---------------------------------------------------------
+
+    existing_merchant = conn.execute(
         text("""
             SELECT
                 merchant_id,
@@ -51,8 +61,8 @@ def update_merchant(
                 phone_number,
                 city,
                 state,
-                merchant_status,
                 account_number,
+                merchant_status,
                 created_at
             FROM dbo.Merchants WITH (UPDLOCK, HOLDLOCK)
             WHERE merchant_id = :merchant_id
@@ -62,12 +72,16 @@ def update_merchant(
         }
     ).mappings().one_or_none()
 
-    if merchant_record is None:
+    if existing_merchant is None:
         raise ValueError(
-            f"Merchant with ID {merchant_id} does not exist"
+            f"Merchant with merchant_id {merchant_id} does not exist."
         )
 
-    supplied_fields = {
+    # ---------------------------------------------------------
+    # 2. Identify supplied fields.
+    # ---------------------------------------------------------
+
+    supplied_values = {
         "merchant_name": merchant_name,
         "category": category,
         "email": email,
@@ -77,44 +91,29 @@ def update_merchant(
         "merchant_status": merchant_status
     }
 
-    changed_fields = {}
+    # ---------------------------------------------------------
+    # 3. Identify fields whose values have actually changed.
+    # ---------------------------------------------------------
 
-    for field, supplied_value in supplied_fields.items():
+    changed_values = {
+        field: value
+        for field, value in supplied_values.items()
+        if value is not None
+        and value != existing_merchant[field]
+    }
 
-        if supplied_value is None:
-            continue
+    # ---------------------------------------------------------
+    # 4. Return without creating an event if nothing changed.
+    # ---------------------------------------------------------
 
-        if supplied_value != merchant_record[field]:
-            changed_fields[field] = supplied_value
-
-    if not changed_fields:
+    if not changed_values:
         return None
 
-    baseline_event_sequence = conn.execute(
-        text("""
-            SELECT
-                checkpoint.baseline_event_sequence
-            FROM gold.merchant_baseline_control AS control
-            INNER JOIN gold.merchant_baseline_checkpoint AS checkpoint
-                WITH (UPDLOCK, HOLDLOCK)
-                ON checkpoint.baseline_run_id =
-                   control.active_baseline_run_id
-            WHERE
-                control.control_id = 1
-                AND checkpoint.merchant_id = :merchant_id
-        """),
-        {
-            "merchant_id": merchant_id
-        }
-    ).scalar_one_or_none()
+    # ---------------------------------------------------------
+    # 5. Retrieve the latest event sequence from Production.
+    # ---------------------------------------------------------
 
-    if baseline_event_sequence is None:
-        raise ValueError(
-            f"No active baseline checkpoint found for "
-            f"merchant ID {merchant_id}"
-        )
-
-    max_event_sequence = conn.execute(
+    latest_event_sequence = conn.execute(
         text("""
             SELECT MAX(event_sequence)
             FROM dbo.MerchantChangeEvents
@@ -125,44 +124,42 @@ def update_merchant(
         }
     ).scalar_one()
 
-    latest_event_sequence = max(
-        baseline_event_sequence,
-        max_event_sequence
-        if max_event_sequence is not None
-        else baseline_event_sequence
-    )
+    # Merchant creation captures an initial event at sequence 1.
+    # Existing baseline merchants without event history have
+    # sequence 0 as their starting point.
+    if latest_event_sequence is None:
+        latest_event_sequence = 0
 
     next_event_sequence = latest_event_sequence + 1
 
+    # ---------------------------------------------------------
+    # 6. Update the Production merchant record.
+    # ---------------------------------------------------------
 
-    update_params = {
-        **changed_fields,
-        "merchant_id": merchant_id
-    }
-
-    field_list = [
+    update_assignments = ", ".join(
         f"{field} = :{field}"
-        for field in changed_fields
-    ]
+        for field in changed_values
+    )
 
-    update_query = text(f"""
+    update_statement = text(f"""
         UPDATE dbo.Merchants
-        SET {", ".join(field_list)}
+        SET {update_assignments}
         WHERE merchant_id = :merchant_id
     """)
 
-    updated_rows = conn.execute(
-        update_query,
-        update_params
-    ).rowcount
+    conn.execute(
+        update_statement,
+        {
+            **changed_values,
+            "merchant_id": merchant_id
+        }
+    )
 
-    if updated_rows != 1:
-        raise ValueError(
-            f"Merchant update failed: expected to update 1 row for "
-            f"merchant_id {merchant_id}, but {updated_rows} rows were affected."
-        )
+    # ---------------------------------------------------------
+    # 7. Retrieve the complete updated merchant snapshot.
+    # ---------------------------------------------------------
 
-    merchant_record_after_update = conn.execute(
+    updated_merchant = conn.execute(
         text("""
             SELECT
                 merchant_id,
@@ -172,8 +169,8 @@ def update_merchant(
                 phone_number,
                 city,
                 state,
-                merchant_status,
                 account_number,
+                merchant_status,
                 created_at
             FROM dbo.Merchants
             WHERE merchant_id = :merchant_id
@@ -183,66 +180,78 @@ def update_merchant(
         }
     ).mappings().one()
 
+    # ---------------------------------------------------------
+    # 8. Generate the event timestamp.
+    # ---------------------------------------------------------
+
     event_timestamp = conn.execute(
-        text("""
-            SELECT SYSUTCDATETIME()
-        """)
+        text("SELECT SYSUTCDATETIME()")
     ).scalar_one()
 
-    event_columns = [
-        "merchant_id",
-        "event_type",
-        "effective_at",
-        "event_sequence",
-        "merchant_name",
-        "category",
-        "email",
-        "phone_number",
-        "city",
-        "state",
-        "account_number",
-        "merchant_status",
-        "created_at",
-        "recorded_at"
-    ]
+    # ---------------------------------------------------------
+    # 9. Prepare the complete event snapshot.
+    # ---------------------------------------------------------
 
     event_data = {
-        **merchant_record_after_update,
+        **updated_merchant,
         "event_type": "merchant_update",
-        "effective_at": event_timestamp,
         "event_sequence": next_event_sequence,
+        "effective_at": event_timestamp,
         "recorded_at": event_timestamp
     }
 
-    columns = ", ".join(event_columns)
-
-    parameters = ", ".join(
-        f":{column}"
-        for column in event_columns
-    )
-
-    insert_event_query = text(f"""
-        INSERT INTO dbo.MerchantChangeEvents (
-            {columns}
-        )
-        OUTPUT INSERTED.event_id
-        VALUES (
-            {parameters}
-        )
-    """)
+    # ---------------------------------------------------------
+    # 10. Capture the event in Production.
+    # ---------------------------------------------------------
 
     event_id = conn.execute(
-        insert_event_query,
+        text("""
+            INSERT INTO dbo.MerchantChangeEvents (
+                merchant_id,
+                event_type,
+                effective_at,
+                event_sequence,
+                merchant_name,
+                category,
+                email,
+                phone_number,
+                city,
+                state,
+                account_number,
+                merchant_status,
+                created_at,
+                recorded_at
+            )
+            OUTPUT INSERTED.event_id
+            VALUES (
+                :merchant_id,
+                :event_type,
+                :effective_at,
+                :event_sequence,
+                :merchant_name,
+                :category,
+                :email,
+                :phone_number,
+                :city,
+                :state,
+                :account_number,
+                :merchant_status,
+                :created_at,
+                :recorded_at
+            )
+        """),
         event_data
     ).scalar_one()
 
-    event_metadata = {
-        "merchant_id": merchant_record_after_update["merchant_id"],
+    # ---------------------------------------------------------
+    # 11. Return event metadata.
+    # ---------------------------------------------------------
+
+    return {
+        "merchant_id": merchant_id,
         "event_id": event_id,
         "event_type": "merchant_update",
         "event_sequence": next_event_sequence,
         "effective_at": event_timestamp,
         "recorded_at": event_timestamp
     }
-
-    return event_metadata

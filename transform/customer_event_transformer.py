@@ -1,16 +1,19 @@
+from transform.customer_transformer_helper import (
+    get_customer_age_details,
+    calculate_account_tenure,
+    get_full_name,
+    get_customer_initials,
+    get_email_domain,
+    get_wallet_segment,
+    get_risk_details,
+    clean_transform_value,
+    MISSING_VALUES,
+    INVALID_CUSTOMER_ID,
+    INVALID_ACCOUNT_NUMBER
+)
 import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from transform.customer_transformer_helper import (get_customer_age_details,
-                                                   calculate_account_tenure,
-                                                   get_full_name,
-                                                   get_customer_initials,
-                                                   get_email_domain,
-                                                   get_wallet_segment,
-                                                   get_risk_details,
-                                                   clean_transform_value,
-                                                   
-                                                   MISSING_VALUES)
 
 def transform_customer_events(fully_validated_event_records):
     event_list =[]
@@ -50,6 +53,27 @@ def transform_customer_events(fully_validated_event_records):
         clean_account_number = clean_transform_value(key="account_number",
                                                      val=account_number,
                                                      missing_values=MISSING_VALUES)
+        # ---------------------------------------------------------
+            # ESSENTIAL FIELD VALIDATION
+            # ---------------------------------------------------------
+
+
+        if (
+            clean_customer_id is None
+            or clean_customer_id == INVALID_CUSTOMER_ID
+        ):
+            raise ValueError(
+                "Customer event contains an invalid customer_id."
+            )
+
+        if (
+            clean_account_number is None
+            or clean_account_number == INVALID_ACCOUNT_NUMBER
+        ):
+            raise ValueError(
+                "Customer event contains an invalid account_number."
+            )
+                    
         clean_first_name =  clean_transform_value(key="first_name",
                                                   val=first_name,
                                                   missing_values=MISSING_VALUES)
