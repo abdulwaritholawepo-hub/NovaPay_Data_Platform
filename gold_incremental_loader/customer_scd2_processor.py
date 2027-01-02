@@ -25,25 +25,19 @@ def apply_customer_scd2_change(conn, transformed_customer, effective_at,
         "risk_flag",
         "created_at",
         "account_tenure_days",
-        "customer_lifetime_stage",
+        "customer_lifetime_stage"
     ]
 
     tracked_attributes = [
-    "first_name",
-    "last_name",
-    "gender",
-    "date_of_birth",
-    "phone_number",
-    "email_domain",
-    "account_status",
-    "eligibility",
-    "customer_segment",
-    "wallet_balance",
-    "wallet_segment",
-    "risk_level",
-    "risk_flag",
-    "customer_lifetime_stage",
-]
+        "first_name",
+        "last_name",
+        "gender",
+        "date_of_birth",
+        "phone_number",
+        "email_domain",
+        "account_status",
+        "wallet_balance",
+    ]
     if not isinstance(conn, Connection):
         raise TypeError("conn must be a valid SQLAlchemy Connection object.")
     if not isinstance(transformed_customer, dict):
